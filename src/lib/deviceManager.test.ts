@@ -603,6 +603,25 @@ describe('device manager: controls', () => {
         expect(await c.getStateHandler?.('hall', 'screensaver', ctx)).to.deep.equal(state(false));
     });
 
+    it('screensaver off wakes the tablet and leaves the automatic screensaver alone', async () => {
+        const { host, dm } = setup();
+        const c = await control(dm, 'screensaver');
+        expect(await c.handler?.('hall', 'screensaver', false, ctx)).to.deep.equal(state(false));
+        expect(host.calls).to.deep.equal([{ method: 'sendTabletCommand', args: ['hall', 'commands.wake', true] }]);
+    });
+
+    it('screensaver treats anything but true as off, and passes a refused wake through', async () => {
+        const { host, dm } = setup();
+        host.commandReply = problem('problemOffline', 'commands.wake');
+        const c = await control(dm, 'screensaver');
+        for (const value of [null, 'true', 1]) {
+            expect(await c.handler?.('hall', 'screensaver', value, ctx)).to.deep.equal({
+                error: { code: 1, message: 'Tablet is offline; commands.wake not sent' },
+            });
+        }
+        expect(host.calls.map(x => x.args[1])).to.deep.equal(['commands.wake', 'commands.wake', 'commands.wake']);
+    });
+
     it('a slider sends once after a drag, with the last value, and answers every move', async () => {
         const { host, dm } = setup();
         host.commandReply = state(70);

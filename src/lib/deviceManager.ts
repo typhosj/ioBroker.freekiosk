@@ -267,9 +267,8 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
                     handler: (_id, _control, state: ControlState) => this.command(v.id, 'screen.on', state),
                     getStateHandler: () => this.current(v.id, 'screen.on'),
                 },
-                // Shows screensaverActive, which FreeKiosk reports, like its Home Assistant switch: on
-                // shows the screensaver at once, off ends and disables it. screen.screensaver only holds
-                // the last command sent from ioBroker.
+                // Shows screensaverActive, which FreeKiosk reports; screen.screensaver only holds the last
+                // command sent from ioBroker.
                 {
                     id: 'screensaver',
                     type: 'switch',
@@ -277,7 +276,7 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
                     description: ui('screensaverHelp'),
                     stateId: `${base}.screen.screensaverActive`,
                     state: (await this.adapter.getStateAsync(`${v.id}.screen.screensaverActive`)) ?? undefined,
-                    handler: (_id, _control, state: ControlState) => this.command(v.id, 'screen.screensaver', state),
+                    handler: (_id, _control, state: ControlState) => this.screensaver(v.id, state === true),
                     getStateHandler: () => this.current(v.id, 'screen.screensaverActive'),
                 },
                 await this.slider(v.id, 'brightness', 'screen.brightness', ui('Brightness')),
@@ -522,6 +521,22 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
             }
             return DEVICES;
         });
+    }
+
+    /**
+     * On shows the screensaver now. Off wakes the tablet: screensaver off would also turn FreeKiosk's
+     * automatic screensaver off, which FreeKiosk does not report and nobody expects from this switch.
+     *
+     * @param id tablet ID
+     * @param on switch position
+     */
+    private async screensaver(id: string, on: boolean): Promise<ioBroker.State | ErrorResponse> {
+        if (on) {
+            return this.command(id, 'screen.screensaver', true);
+        }
+        const r = await this.command(id, 'commands.wake', true);
+        // The acknowledged wake button is true; the switch has to show off.
+        return 'error' in r ? r : { ...r, val: false };
     }
 
     private async command(

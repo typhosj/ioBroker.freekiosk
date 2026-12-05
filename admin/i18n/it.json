@@ -61,7 +61,7 @@
     "IP address": "Indirizzo IP",
     "Battery": "Batteria",
     "Screensaver on": "Salvaschermo attivo",
-    "screensaverHelp": "Attivo mostra subito il salvaschermo di FreeKiosk; disattivo lo termina e spegne il salvaschermo automatico finché non viene riattivato",
+    "screensaverHelp": "Attivo mostra subito il salvaschermo di FreeKiosk; disattivo lo termina. Il salvaschermo automatico resta come impostato in FreeKiosk",
     "Brightness": "Luminosità",
     "Volume": "Volume"
 }

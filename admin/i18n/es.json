@@ -61,7 +61,7 @@
     "IP address": "Dirección IP",
     "Battery": "Batería",
     "Screensaver on": "Salvapantallas activado",
-    "screensaverHelp": "Activado muestra ahora el salvapantallas de FreeKiosk; desactivado lo termina y apaga el salvapantallas automático hasta que se vuelva a activar",
+    "screensaverHelp": "Activado muestra ahora el salvapantallas de FreeKiosk; desactivado lo termina. El salvapantallas automático queda como está configurado en FreeKiosk",
     "Brightness": "Brillo",
     "Volume": "Volumen"
 }

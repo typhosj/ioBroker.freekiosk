@@ -61,7 +61,7 @@
     "IP address": "IP-adres",
     "Battery": "Batterij",
     "Screensaver on": "Schermbeveiliging aan",
-    "screensaverHelp": "Aan toont de schermbeveiliging van FreeKiosk meteen; uit beëindigt hem en zet de automatische schermbeveiliging uit tot hij weer wordt aangezet",
+    "screensaverHelp": "Aan toont de schermbeveiliging van FreeKiosk meteen; uit beëindigt hem. De automatische schermbeveiliging blijft zoals ingesteld in FreeKiosk",
     "Brightness": "Helderheid",
     "Volume": "Volume"
 }

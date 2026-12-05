@@ -61,7 +61,7 @@
     "IP address": "Endereço IP",
     "Battery": "Bateria",
     "Screensaver on": "Proteção de ecrã ligada",
-    "screensaverHelp": "Ligado mostra já a proteção de ecrã do FreeKiosk; desligado termina-a e desliga a proteção automática até ser ligada de novo",
+    "screensaverHelp": "Ligado mostra já a proteção de ecrã do FreeKiosk; desligado termina-a. A proteção automática fica como definida no FreeKiosk",
     "Brightness": "Brilho",
     "Volume": "Volume"
 }

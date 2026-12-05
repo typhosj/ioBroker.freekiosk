@@ -884,6 +884,15 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(reply.result.state).to.include({ val: 30, ack: true });
                 expect(rest.requests.filter(r => r.startsWith('POST /api/brightness'))).to.have.length(1);
 
+                reply = await dm(harness, 'dm:deviceControl', {
+                    deviceId: 'hall',
+                    controlId: 'screensaver',
+                    state: false,
+                });
+                expect(reply.result.state).to.include({ val: false });
+                expect(rest.requests).to.include('POST /api/wake');
+                expect(rest.requests).not.to.include('POST /api/screensaver/off');
+
                 reply = await dm(harness, 'dm:deviceControlState', { deviceId: 'hall', controlId: 'screensaver' });
                 expect(reply.result.state.val).to.equal(restStatus.data.screen.screensaverActive);
 

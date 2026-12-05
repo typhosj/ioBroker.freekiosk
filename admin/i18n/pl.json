@@ -61,7 +61,7 @@
     "IP address": "Adres IP",
     "Battery": "Bateria",
     "Screensaver on": "Wygaszacz ekranu włączony",
-    "screensaverHelp": "Włączony od razu pokazuje wygaszacz ekranu FreeKiosk; wyłączony kończy go i wyłącza automatyczny wygaszacz do ponownego włączenia",
+    "screensaverHelp": "Włączony od razu pokazuje wygaszacz ekranu FreeKiosk; wyłączony go kończy. Automatyczny wygaszacz pozostaje taki, jak ustawiono we FreeKiosk",
     "Brightness": "Jasność",
     "Volume": "Głośność"
 }

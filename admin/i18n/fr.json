@@ -61,7 +61,7 @@
     "IP address": "Adresse IP",
     "Battery": "Batterie",
     "Screensaver on": "Économiseur d'écran activé",
-    "screensaverHelp": "Activé affiche tout de suite l'économiseur d'écran de FreeKiosk ; désactivé le termine et coupe l'économiseur automatique jusqu'à sa réactivation",
+    "screensaverHelp": "Activé affiche tout de suite l'économiseur d'écran de FreeKiosk ; désactivé le termine. L'économiseur automatique reste tel que réglé dans FreeKiosk",
     "Brightness": "Luminosité",
     "Volume": "Volume"
 }
