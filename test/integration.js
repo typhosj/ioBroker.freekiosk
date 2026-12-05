@@ -118,6 +118,177 @@ async function restartAdapter(harness) {
     await harness.startAdapterAndWait();
 }
 
+const TEST_INSTANCE = 'system.adapter.test.0';
+// Above the IDs harness.sendTo uses; pushed directly, since harness.sendTo logs every message.
+let messageId = 100_000;
+
+/**
+ * Sends one Device Manager message to the adapter and resolves with its reply. Call
+ * harness.enableSendTo() once per harness first, so replies reach the test instance.
+ *
+ * @param harness integration test harness
+ * @param command dm:* command
+ * @param message message payload
+ * @param timeoutMs how long to wait for the reply
+ */
+function dm(harness, command, message, timeoutMs = 20_000) {
+    const id = messageId++;
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            harness.removeListener('stateChange', onReply);
+            reject(new Error(`${command}: no reply`));
+        }, timeoutMs);
+        function onReply(stateId, state) {
+            if (stateId === `messagebox.${TEST_INSTANCE}` && state?.callback?.id === id) {
+                clearTimeout(timer);
+                harness.removeListener('stateChange', onReply);
+                resolve(state.message);
+            }
+        }
+        harness.on('stateChange', onReply);
+        harness.states.pushMessage(
+            'system.adapter.freekiosk.0',
+            { command, message, from: TEST_INSTANCE, callback: { message, id, ack: false, time: Date.now() } },
+            err => {
+                if (err) {
+                    clearTimeout(timer);
+                    harness.removeListener('stateChange', onReply);
+                    reject(err);
+                }
+            },
+        );
+    });
+}
+
+/**
+ * Waits until the Device Manager answers. The adapter creates it in onReady, after the alive state the
+ * harness waits for; a message that arrives before has no listener and gets no reply.
+ *
+ * @param harness integration test harness
+ * @returns the instance info
+ */
+async function deviceManagerReady(harness) {
+    const end = Date.now() + 15_000;
+    for (;;) {
+        try {
+            return await dm(harness, 'dm:instanceInfo', {}, 1000);
+        } catch (err) {
+            if (Date.now() > end) {
+                throw err;
+            }
+        }
+    }
+}
+
+/**
+ * Loads the cards as the Device Manager tab does; device actions and controls need it first.
+ *
+ * @param harness integration test harness
+ * @returns the cards
+ */
+async function loadDevices(harness) {
+    let reply = await dm(harness, 'dm:loadDevices', {});
+    const devices = [...reply.add];
+    while (reply.next) {
+        reply = await dm(harness, 'dm:deviceLoadProgress', reply.next);
+        devices.push(...reply.add);
+    }
+    return devices;
+}
+
+/**
+ * Answers a form or message of a running action; `data` undefined is Cancel.
+ *
+ * @param harness integration test harness
+ * @param reply the form or message the action sent
+ * @param data form data
+ */
+function answer(harness, reply, data) {
+    return dm(harness, 'dm:actionProgress', { origin: reply.origin, data });
+}
+
+/**
+ * Sets the instance settings; devices null as after the migration, so no start migrates.
+ *
+ * @param harness integration test harness
+ * @param native settings that differ from the defaults here
+ */
+async function configure(harness, native) {
+    await harness.changeAdapterConfig('freekiosk', {
+        native: {
+            mqttPort: await freePort(),
+            mqttBaseTopic: 'freekiosk',
+            mqttUser: '',
+            mqttPassword: '',
+            restInterval: 5,
+            restApiKey: 'k3y',
+            devices: null,
+            ...native,
+        },
+    });
+}
+
+/**
+ * Fake FreeKiosk REST API: answers the status with the fixture, everything else with success.
+ *
+ * @param statusDelayMs delay of the status answer
+ * @returns the server, its port, the received requests (`METHOD url`), the aborted ones and the number of
+ *     unanswered ones
+ */
+async function restServer(statusDelayMs = 0) {
+    const requests = [];
+    const aborted = [];
+    let pending = 0;
+    const server = http.createServer((req, res) => {
+        requests.push(`${req.method} ${req.url}`);
+        req.resume();
+        if (req.url === '/api/screenshot') {
+            res.writeHead(200, { 'Content-Type': 'image/png' }).end(PNG);
+            return;
+        }
+        pending++;
+        const body = JSON.stringify(req.url === '/api/status' ? restStatus : { success: true, data: {} });
+        const timer = setTimeout(
+            () => res.writeHead(200, { 'Content-Type': 'application/json' }).end(body),
+            req.url === '/api/status' ? statusDelayMs : 0,
+        );
+        res.on('close', () => {
+            pending--;
+            if (!res.writableFinished) {
+                clearTimeout(timer);
+                aborted.push(`${req.method} ${req.url}`);
+            }
+        });
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const close = () =>
+        new Promise(resolve => {
+            server.close(resolve);
+            server.closeAllConnections();
+        });
+    return { server, port: server.address().port, requests, aborted, pending: () => pending, close };
+}
+
+function restNative(port) {
+    return { enabled: true, transport: 'rest', host: '127.0.0.1', port, topicId: '' };
+}
+
+function mqttNative(topicId) {
+    return { enabled: true, transport: 'mqtt', host: '', port: 8080, topicId };
+}
+
+function getState(harness, id) {
+    return call(harness.states.getState.bind(harness.states), id);
+}
+
+async function objectIds(harness, prefix) {
+    const list = await call(harness.objects.getObjectList.bind(harness.objects), {
+        startkey: prefix,
+        endkey: `${prefix}香`,
+    });
+    return list.rows.map(row => row.id);
+}
+
 tests.integration(path.join(__dirname, '..'), {
     defineAdditionalTests({ suite }) {
         suite('migrates an empty device table and tries a busy broker port once', getHarness => {
@@ -451,6 +622,394 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(dump['freekiosk.0.hall.sensors.motionAlwaysOn']?.common.custom).to.deep.equal({
                     'history.0': { enabled: true },
                 });
+            });
+        });
+
+        suite('Device Manager actions', getHarness => {
+            let rest;
+            before(async () => (rest = await restServer()));
+            after(() => rest.close());
+
+            it('adds, refuses, edits, deletes and keeps tablets through the device manager', async function () {
+                this.timeout(180_000);
+                const harness = getHarness();
+                const get = async id => (await getState(harness, id))?.val;
+                const set = (id, val) => call(harness.states.setState.bind(harness.states), id, { val, ack: false });
+                await configure(harness, {});
+                // Kept by 0.1.x because of history settings: a card with a configuration error.
+                await createTablet(harness, 'cellar', { 'history.0': { enabled: true } });
+                // A card that goes stale: its device object disappears after the cards were loaded.
+                await createTablet(harness, 'ghost');
+                await harness.enableSendTo();
+                await harness.startAdapterAndWait();
+
+                const info = await deviceManagerReady(harness);
+                expect(info.actions.map(a => a.id)).to.deep.equal(['add']);
+
+                // Add a REST tablet: it runs at once, without a restart.
+                let reply = await dm(harness, 'dm:instanceAction', { actionId: 'add' });
+                expect(reply.type).to.equal('form');
+                expect(reply.form.schema.items).not.to.have.property('_error');
+                const hallForm = {
+                    name: 'Hall',
+                    id: 'hall',
+                    transport: 'rest',
+                    host: '127.0.0.1',
+                    port: rest.port,
+                    topicId: '',
+                };
+                reply = await answer(harness, reply, hallForm);
+                expect(reply).to.include({ type: 'result' });
+                expect(reply.result).to.deep.equal({ refresh: true });
+                const hall = await getObject(harness, 'freekiosk.0.hall');
+                expect(hall?.type).to.equal('device');
+                expect(hall?.common.name).to.equal('Hall');
+                expect(hall?.native).to.deep.equal({ ...restNative(rest.port), topicId: 'hall' });
+                await waitFor(() => get('freekiosk.0.hall.battery.level'), restStatus.data.battery.level, 15_000);
+                // An image, so the tablet has a file folder to delete later.
+                await set('freekiosk.0.hall.commands.screenshot', true);
+                await waitFor(
+                    () => get('freekiosk.0.hall.images.screenshot'),
+                    '/freekiosk.0/hall/screenshot.png',
+                    10_000,
+                );
+
+                // An MQTT tablet without broker login: the form comes back with the reason, Cancel ends it.
+                reply = await dm(harness, 'dm:instanceAction', { actionId: 'add' });
+                const kitchenForm = { name: 'Kitchen', id: 'kitchen', transport: 'mqtt', topicId: 'kitchen' };
+                reply = await answer(harness, reply, kitchenForm);
+                expect(reply.type).to.equal('form');
+                expect(reply.form.schema.items._error.text.en).to.equal(
+                    'MQTT tablets need the broker user and password; fill them in on the MQTT tab first',
+                );
+                expect(reply.form.data).to.include(kitchenForm);
+                reply = await answer(harness, reply, undefined);
+                expect(reply.result).to.deep.equal({ refresh: false });
+                expect(await getObject(harness, 'freekiosk.0.kitchen')).to.equal(null);
+
+                // Valid MQTT settings take a restart, as the Save button of the MQTT tab does.
+                const mqttPort = await freePort();
+                await harness.changeAdapterConfig('freekiosk', {
+                    native: { mqttPort, mqttUser: 'iob', mqttPassword: 'secret' },
+                });
+                await restartAdapter(harness);
+                await deviceManagerReady(harness);
+                await waitFor(() => get('freekiosk.0.hall.info.online'), true, 15_000);
+                let cards = await loadDevices(harness);
+                expect(cards.map(c => c.id).sort()).to.deep.equal(['cellar', 'ghost', 'hall']);
+
+                // Edit REST -> MQTT: polling stops, MQTT-only states appear, MQTT updates the tablet.
+                reply = await dm(harness, 'dm:deviceAction', { deviceId: 'hall', actionId: 'edit' });
+                expect(reply.type).to.equal('form');
+                expect(reply.form.data).to.include({ name: 'Hall', transport: 'rest', port: rest.port });
+                reply = await answer(harness, reply, { ...reply.form.data, transport: 'mqtt', topicId: 'kitchen' });
+                expect(reply.result).to.deep.equal({ refresh: 'devices' });
+                expect((await getObject(harness, 'freekiosk.0.hall'))?.native).to.deep.equal({
+                    ...restNative(rest.port),
+                    transport: 'mqtt',
+                    topicId: 'kitchen',
+                });
+                const polls = () => rest.requests.filter(r => r === 'GET /api/status').length;
+                const pollsAfterEdit = polls();
+                expect(await getObject(harness, 'freekiosk.0.hall.sensors.motion')).not.to.equal(null);
+
+                const tablet = await mqtt.connectAsync(`mqtt://127.0.0.1:${mqttPort}`, {
+                    username: 'iob',
+                    password: 'secret',
+                    reconnectPeriod: 0,
+                });
+                const closed = new Promise(resolve => tablet.once('close', resolve));
+                try {
+                    await tablet.publishAsync('freekiosk/kitchen/availability', 'online', { qos: 1 });
+                    await tablet.publishAsync('freekiosk/kitchen/state', JSON.stringify(mqttState), { qos: 1 });
+                    await waitFor(() => get('freekiosk.0.hall.battery.level'), mqttState.battery.level, 10_000);
+                    expect(await get('freekiosk.0.hall.sensors.motion')).to.equal(true);
+                    await waitFor(() => get('freekiosk.0.hall.info.online'), true, 5_000);
+
+                    // Writable states now go to MQTT, not to the REST API.
+                    await tablet.subscribeAsync('freekiosk/kitchen/set/#');
+                    const received = new Promise(resolve =>
+                        tablet.once('message', (topic, payload) => resolve(`${topic} ${payload}`)),
+                    );
+                    await set('freekiosk.0.hall.screen.on', false);
+                    expect(await received).to.equal('freekiosk/kitchen/set/screen OFF');
+                    await waitFor(
+                        async () => (await getState(harness, 'freekiosk.0.hall.screen.on'))?.ack,
+                        true,
+                        5_000,
+                    );
+
+                    // Two polling intervals without a REST request.
+                    await delay(11_000);
+                    expect(polls()).to.equal(pollsAfterEdit);
+                    expect(rest.requests.filter(r => r.startsWith('POST /api/screen'))).to.deep.equal([]);
+
+                    // Delete: objects and image folder gone, the MQTT client is disconnected.
+                    reply = await dm(harness, 'dm:deviceAction', { deviceId: 'hall', actionId: 'delete' });
+                    expect(reply.result).to.deep.equal({ refresh: 'devices' });
+                    await closed;
+                } finally {
+                    tablet.end(true);
+                }
+                expect(await objectIds(harness, 'freekiosk.0.hall')).to.deep.equal([]);
+                expect(await harness.objects.fileExists('freekiosk.0', 'hall/screenshot.png')).to.equal(false);
+
+                // Refused because of custom settings: the reason names the state, nothing is deleted.
+                reply = await dm(harness, 'dm:deviceAction', { deviceId: 'cellar', actionId: 'delete' });
+                expect(reply.type).to.equal('message');
+                expect(reply.message.en).to.include('freekiosk.0.cellar.info.online');
+                reply = await answer(harness, reply, undefined);
+                expect(reply.result).to.deep.equal({ refresh: 'none' });
+                expect(await getObject(harness, 'freekiosk.0.cellar')).not.to.equal(null);
+                expect(await getObject(harness, 'freekiosk.0.cellar.info.online')).not.to.equal(null);
+
+                // Not a loaded device: dm-utils refuses before the adapter is asked.
+                reply = await dm(harness, 'dm:deviceAction', { deviceId: 'info', actionId: 'delete' });
+                expect(reply.result.error.message).to.include('unknown device');
+                expect(await getObject(harness, 'freekiosk.0.info.connection')).not.to.equal(null);
+
+                // A stale card whose device object is gone: the adapter itself refuses and keeps the rest.
+                await call(harness.objects.delObject.bind(harness.objects), 'freekiosk.0.ghost');
+                reply = await dm(harness, 'dm:deviceAction', { deviceId: 'ghost', actionId: 'delete' });
+                expect(reply.type).to.equal('message');
+                expect(reply.message.en).to.equal('Tablet "ghost" no longer exists');
+                reply = await answer(harness, reply, undefined);
+                expect(reply.result).to.deep.equal({ refresh: 'none' });
+                expect(await getObject(harness, 'freekiosk.0.ghost.info.online')).not.to.equal(null);
+
+                cards = await loadDevices(harness);
+                expect(cards.map(c => c.id)).to.deep.equal(['cellar']);
+            });
+        });
+
+        suite('Device Manager controls', getHarness => {
+            let rest;
+            before(async () => (rest = await restServer()));
+            after(() => rest.close());
+
+            it('switches the screen, reports offline and reads the version', async function () {
+                this.timeout(90_000);
+                const harness = getHarness();
+                const get = async id => (await getState(harness, id))?.val;
+                await configure(harness, {});
+                await createDevice(harness, 'hall', 'Hall', { ...restNative(rest.port), topicId: 'hall' });
+                await harness.enableSendTo();
+                await harness.startAdapterAndWait();
+                await deviceManagerReady(harness);
+                await waitFor(() => get('freekiosk.0.hall.info.online'), true, 15_000);
+                const [card] = await loadDevices(harness);
+                expect(card.controls.map(c => c.id)).to.deep.equal(['version', 'screen', 'reload']);
+                expect(card.identifier).to.equal(`127.0.0.1:${rest.port}`);
+
+                let reply = await dm(harness, 'dm:deviceControl', {
+                    deviceId: 'hall',
+                    controlId: 'screen',
+                    state: false,
+                });
+                expect(rest.requests).to.include('POST /api/screen/off');
+                expect(reply.result).to.include({ deviceId: 'hall', controlId: 'screen' });
+                expect(reply.result.state).to.include({ val: false, ack: true });
+
+                reply = await dm(harness, 'dm:deviceControlState', { deviceId: 'hall', controlId: 'version' });
+                expect(reply.result.state.val).to.equal(restStatus.data.device.version);
+
+                await rest.close();
+                await waitFor(() => get('freekiosk.0.hall.info.online'), false, 15_000);
+                const before = rest.requests.length;
+                reply = await dm(harness, 'dm:deviceControl', { deviceId: 'hall', controlId: 'screen', state: true });
+                expect(reply.result.error.message).to.include('offline');
+                expect(rest.requests).to.have.length(before);
+            });
+        });
+
+        suite('runtime: disabling aborts an in-flight request', getHarness => {
+            let rest;
+            before(async () => (rest = await restServer(3000)));
+            after(() => rest.close());
+
+            it('closes the request and writes nothing after the action returned', async function () {
+                this.timeout(60_000);
+                const harness = getHarness();
+                await configure(harness, {});
+                await createDevice(harness, 'slow', 'Slow', restNative(rest.port));
+                await harness.enableSendTo();
+                await harness.startAdapterAndWait();
+                await deviceManagerReady(harness);
+                await loadDevices(harness);
+                await waitFor(async () => rest.pending(), 1, 15_000);
+
+                const reply = await dm(harness, 'dm:deviceAction', { deviceId: 'slow', actionId: 'enable/disable' });
+                expect(reply.result).to.deep.equal({ refresh: 'devices' });
+                const written = [];
+                const onState = id => id.startsWith('freekiosk.0.slow.') && written.push(id);
+                harness.on('stateChange', onState);
+                try {
+                    await waitFor(async () => rest.aborted.length, 1, 5_000);
+                    expect(rest.aborted).to.deep.equal(['GET /api/status']);
+                    await delay(4000); // past the moment the status would have arrived
+                    expect(written).to.deep.equal([]);
+                } finally {
+                    harness.removeListener('stateChange', onState);
+                }
+                expect((await getObject(harness, 'freekiosk.0.slow'))?.native.enabled).to.equal(false);
+                expect((await getState(harness, 'freekiosk.0.slow.info.online'))?.val).to.equal(false);
+                expect((await getState(harness, 'freekiosk.0.info.connection'))?.val).to.equal(false);
+            });
+        });
+
+        suite('runtime: broken tablets do not stop the others', getHarness => {
+            let rest;
+            before(async () => (rest = await restServer()));
+            after(() => rest.close());
+
+            it('runs the valid tablet and counts only enabled broken ones', async function () {
+                this.timeout(90_000);
+                const harness = getHarness();
+                const get = async id => (await getState(harness, id))?.val;
+                await configure(harness, {});
+                await createDevice(harness, 'valid', 'Valid', restNative(rest.port));
+                // A start that fails: a REST tablet must delete its MQTT-only states, and this one refuses.
+                await createDevice(harness, 'failing', 'Failing', restNative(rest.port));
+                await call(harness.objects.setObject.bind(harness.objects), 'freekiosk.0.failing.sensors.motion', {
+                    type: 'state',
+                    common: { name: 'x', type: 'boolean', role: 'state', read: true, write: false, dontDelete: true },
+                    native: {},
+                });
+                await createDevice(harness, 'nulled', 'Nulled', null);
+                await harness.enableSendTo();
+                await harness.startAdapterAndWait();
+                await deviceManagerReady(harness);
+
+                await waitFor(() => get('freekiosk.0.valid.battery.level'), restStatus.data.battery.level, 15_000);
+                await waitFor(() => harness.hasLog('Failing: Start failed', 'error'), true, 5_000);
+                expect(await get('freekiosk.0.valid.info.online')).to.equal(true);
+                expect(await get('freekiosk.0.info.connection')).to.equal(false);
+                const cards = Object.fromEntries((await loadDevices(harness)).map(c => [c.id, c]));
+                expect(cards.failing.status.warning.en).to.match(/^Start failed: /);
+                expect(cards.failing.controls.map(c => c.id)).to.deep.equal(['version']);
+                expect(cards.nulled.enabled).to.equal(true);
+                expect(cards.nulled.status).to.have.property('warning');
+                expect(cards.valid.status).not.to.have.property('warning');
+
+                for (const deviceId of ['failing', 'nulled']) {
+                    const reply = await dm(harness, 'dm:deviceAction', { deviceId, actionId: 'enable/disable' });
+                    expect(reply.result).to.deep.equal({ refresh: 'devices' });
+                }
+                expect((await getObject(harness, 'freekiosk.0.nulled'))?.native).to.deep.equal({ enabled: false });
+                await waitFor(() => get('freekiosk.0.info.connection'), true, 5_000);
+                // The broken ones neither run nor block the valid one.
+                expect(await get('freekiosk.0.valid.info.online')).to.equal(true);
+            });
+        });
+
+        suite('runtime: deleting the only tablet', getHarness => {
+            it('writes info.connection false once no tablet is enabled', async function () {
+                this.timeout(60_000);
+                const harness = getHarness();
+                await configure(harness, {});
+                // Nothing listens on this port: the tablet stays offline.
+                await createDevice(harness, 'away', 'Away', restNative(await freePort()));
+                await harness.enableSendTo();
+                await harness.startAdapterAndWait();
+                await deviceManagerReady(harness);
+                await waitFor(() => harness.hasLog('Away (127.0.0.1) not reachable'), true, 15_000);
+                await loadDevices(harness);
+                const before = await getState(harness, 'freekiosk.0.info.connection');
+
+                const reply = await dm(harness, 'dm:deviceAction', { deviceId: 'away', actionId: 'delete' });
+                expect(reply.result).to.deep.equal({ refresh: 'devices' });
+                const after = await getState(harness, 'freekiosk.0.info.connection');
+                expect(after.val).to.equal(false);
+                expect(after.ts).to.be.above(before.ts);
+                expect(await objectIds(harness, 'freekiosk.0.away')).to.deep.equal([]);
+            });
+        });
+
+        suite('runtime: busy broker port', getHarness => {
+            it('shows the broker problem and starts the broker with the next MQTT tablet', async function () {
+                this.timeout(90_000);
+                const harness = getHarness();
+                const busy = net.createServer();
+                await new Promise(resolve => busy.listen(0, resolve));
+                const mqttPort = busy.address().port;
+                await configure(harness, { mqttPort, mqttUser: 'iob', mqttPassword: 'secret' });
+                await createDevice(harness, 'kitchen', 'Kitchen', mqttNative('kitchen'));
+                await harness.enableSendTo();
+                try {
+                    await harness.startAdapterAndWait();
+                    await deviceManagerReady(harness);
+                    await waitFor(() => harness.hasLog('MQTT broker could not start'), true, 15_000);
+                    const [card] = await loadDevices(harness);
+                    expect(card.status.warning.en).to.match(/^MQTT broker not running: /);
+                } finally {
+                    await new Promise(resolve => busy.close(resolve));
+                }
+
+                let reply = await dm(harness, 'dm:instanceAction', { actionId: 'add' });
+                reply = await answer(harness, reply, { name: 'Lobby', id: 'lobby', transport: 'mqtt', topicId: '' });
+                expect(reply.result).to.deep.equal({ refresh: true });
+                await waitFor(() => harness.hasLog(`MQTT broker listening on port ${mqttPort}`), true, 10_000);
+
+                const tablet = await mqtt.connectAsync(`mqtt://127.0.0.1:${mqttPort}`, {
+                    username: 'iob',
+                    password: 'secret',
+                    reconnectPeriod: 0,
+                });
+                try {
+                    // The tablet registered while the port was busy is known to the broker as well.
+                    await tablet.publishAsync('freekiosk/kitchen/availability', 'online', { qos: 1 });
+                    await waitFor(
+                        async () => (await getState(harness, 'freekiosk.0.kitchen.info.online'))?.val,
+                        true,
+                        10_000,
+                    );
+                } finally {
+                    tablet.end(true);
+                }
+                const cards = Object.fromEntries((await loadDevices(harness)).map(c => [c.id, c]));
+                expect(cards.kitchen.status).not.to.have.property('warning');
+                expect(cards.lobby.status).not.to.have.property('warning');
+            });
+        });
+
+        suite('status after stop', getHarness => {
+            it('drops a status that arrives while the tablet is deleted', async function () {
+                this.timeout(60_000);
+                const harness = getHarness();
+                const mqttPort = await freePort();
+                await configure(harness, { mqttPort, mqttUser: 'iob', mqttPassword: 'secret' });
+                await createDevice(harness, 'kitchen', 'Kitchen', mqttNative('kitchen'));
+                await harness.enableSendTo();
+                await harness.startAdapterAndWait();
+                await deviceManagerReady(harness);
+                await waitFor(() => harness.hasLog(`MQTT broker listening on port ${mqttPort}`), true, 15_000);
+
+                const tablet = await mqtt.connectAsync(`mqtt://127.0.0.1:${mqttPort}`, {
+                    username: 'iob',
+                    password: 'secret',
+                    reconnectPeriod: 0,
+                });
+                const closed = new Promise(resolve => tablet.once('close', resolve));
+                try {
+                    await tablet.publishAsync('freekiosk/kitchen/state', JSON.stringify(mqttState), { qos: 1 });
+                    await waitFor(
+                        async () => (await getState(harness, 'freekiosk.0.kitchen.battery.level'))?.val,
+                        mqttState.battery.level,
+                        10_000,
+                    );
+                    await loadDevices(harness);
+                    const deleted = dm(harness, 'dm:deviceAction', { deviceId: 'kitchen', actionId: 'delete' });
+                    const later = { ...mqttState, battery: { ...mqttState.battery, level: 42 } };
+                    tablet.publish('freekiosk/kitchen/state', JSON.stringify(later));
+                    expect((await deleted).result).to.deep.equal({ refresh: 'devices' });
+                    await closed;
+                } finally {
+                    tablet.end(true);
+                }
+                await delay(2000);
+                expect(await objectIds(harness, 'freekiosk.0.kitchen')).to.deep.equal([]);
+                const states = await call(harness.states.getKeys.bind(harness.states), 'freekiosk.0.kitchen.*');
+                expect(states).to.deep.equal([]);
             });
         });
     },
