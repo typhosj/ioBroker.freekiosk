@@ -41,6 +41,8 @@
     "problemStreamOff": "Nie wysłano: %s; włącz strumień obrazu %s w ustawieniach MQTT FreeKiosk",
     "problemRemoteControl": "Zdalne sterowanie jest wyłączone w FreeKiosk; nie wykonano: %s",
     "problemCommandFailed": "%s nie powiodło się: %s",
+    "problemNoValue": "%s nie ma jeszcze wartości",
+    "problemFailed": "Niepowodzenie: %s",
     "Add tablet": "Dodaj tablet",
     "Edit tablet": "Edytuj tablet",
     "Edit": "Edytuj",
@@ -61,7 +63,7 @@
     "IP address": "Adres IP",
     "Battery": "Bateria",
     "Screensaver on": "Wygaszacz ekranu włączony",
-    "screensaverHelp": "Włączony od razu pokazuje wygaszacz ekranu FreeKiosk; wyłączony go kończy. Automatyczny wygaszacz pozostaje taki, jak ustawiono we FreeKiosk",
+    "screensaverHelp": "Włączony od razu pokazuje wygaszacz ekranu FreeKiosk i włącza jego automatyczny wygaszacz; wyłączony tylko kończy wyświetlany wygaszacz",
     "Brightness": "Jasność",
     "Volume": "Głośność"
 }

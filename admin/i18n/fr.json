@@ -41,6 +41,8 @@
     "problemStreamOff": "%s non envoyé ; activez le flux d'images %s dans les paramètres MQTT de FreeKiosk",
     "problemRemoteControl": "Le contrôle à distance est désactivé dans FreeKiosk ; %s non exécuté",
     "problemCommandFailed": "%s a échoué : %s",
+    "problemNoValue": "%s n'a pas encore de valeur",
+    "problemFailed": "Échec : %s",
     "Add tablet": "Ajouter une tablette",
     "Edit tablet": "Modifier la tablette",
     "Edit": "Modifier",
@@ -61,7 +63,7 @@
     "IP address": "Adresse IP",
     "Battery": "Batterie",
     "Screensaver on": "Économiseur d'écran activé",
-    "screensaverHelp": "Activé affiche tout de suite l'économiseur d'écran de FreeKiosk ; désactivé le termine. L'économiseur automatique reste tel que réglé dans FreeKiosk",
+    "screensaverHelp": "Activé affiche tout de suite l'économiseur d'écran de FreeKiosk et active son économiseur automatique ; désactivé termine seulement un économiseur affiché",
     "Brightness": "Luminosité",
     "Volume": "Volume"
 }

@@ -41,6 +41,8 @@
     "problemStreamOff": "%s niet verzonden; schakel de beeldstream %s in bij de MQTT-instellingen van FreeKiosk",
     "problemRemoteControl": "Afstandsbediening is uitgeschakeld in FreeKiosk; %s niet uitgevoerd",
     "problemCommandFailed": "%s mislukt: %s",
+    "problemNoValue": "%s heeft nog geen waarde",
+    "problemFailed": "Mislukt: %s",
     "Add tablet": "Tablet toevoegen",
     "Edit tablet": "Tablet bewerken",
     "Edit": "Bewerken",
@@ -61,7 +63,7 @@
     "IP address": "IP-adres",
     "Battery": "Batterij",
     "Screensaver on": "Schermbeveiliging aan",
-    "screensaverHelp": "Aan toont de schermbeveiliging van FreeKiosk meteen; uit beëindigt hem. De automatische schermbeveiliging blijft zoals ingesteld in FreeKiosk",
+    "screensaverHelp": "Aan toont de schermbeveiliging van FreeKiosk meteen en zet de automatische schermbeveiliging aan; uit beëindigt alleen een schermbeveiliging die wordt getoond",
     "Brightness": "Helderheid",
     "Volume": "Volume"
 }

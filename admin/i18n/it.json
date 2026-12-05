@@ -41,6 +41,8 @@
     "problemStreamOff": "%s non inviato; attiva lo stream di immagini %s nelle impostazioni MQTT di FreeKiosk",
     "problemRemoteControl": "Il controllo remoto è disattivato in FreeKiosk; %s non eseguito",
     "problemCommandFailed": "%s non riuscito: %s",
+    "problemNoValue": "%s non ha ancora un valore",
+    "problemFailed": "Non riuscito: %s",
     "Add tablet": "Aggiungi tablet",
     "Edit tablet": "Modifica tablet",
     "Edit": "Modifica",
@@ -61,7 +63,7 @@
     "IP address": "Indirizzo IP",
     "Battery": "Batteria",
     "Screensaver on": "Salvaschermo attivo",
-    "screensaverHelp": "Attivo mostra subito il salvaschermo di FreeKiosk; disattivo lo termina. Il salvaschermo automatico resta come impostato in FreeKiosk",
+    "screensaverHelp": "Attivo mostra subito il salvaschermo di FreeKiosk e attiva il suo salvaschermo automatico; disattivo termina solo un salvaschermo visualizzato",
     "Brightness": "Luminosità",
     "Volume": "Volume"
 }

@@ -35,8 +35,10 @@ export type Transport = DeviceConfig['transport'];
 
 export const MAX_DEVICES = 50;
 const DEFAULT_INTERVAL = 30;
-const ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
+/** Object ID segment of a tablet */
+export const ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const RESERVED_IDS = new Set(['info']);
+const HOST_MAX = 253;
 const HOSTNAME_RE =
     /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 const TOPIC_ID_MAX = 64;
@@ -114,6 +116,8 @@ export const PROBLEM_KEYS = [
     'problemStreamOff',
     'problemRemoteControl',
     'problemCommandFailed',
+    'problemNoValue',
+    'problemFailed',
 ] as const;
 export type ProblemKey = (typeof PROBLEM_KEYS)[number];
 
@@ -207,7 +211,7 @@ export function validateSettings(native: Record<string, unknown>): { settings: I
     const mqttPassword = typeof native.mqttPassword === 'string' ? native.mqttPassword : '';
     let mqttProblem: Problem | undefined;
     if (mqttPort === undefined) {
-        mqttProblem = problem('problemMqttPort', String(native.mqttPort));
+        mqttProblem = problem('problemMqttPort', printable(native.mqttPort));
     } else if (mqttBaseTopic === undefined) {
         mqttProblem = problem('problemMqttBaseTopic');
     } else if (!mqttUser || !mqttPassword) {
@@ -219,7 +223,7 @@ export function validateSettings(native: Record<string, unknown>): { settings: I
         mqttUser,
         mqttPassword,
         restInterval: interval(native.restInterval, () =>
-            errors.push(problem('problemInterval', String(native.restInterval), DEFAULT_INTERVAL)),
+            errors.push(problem('problemInterval', printable(native.restInterval), DEFAULT_INTERVAL)),
         ),
         restApiKey: typeof native.restApiKey === 'string' ? native.restApiKey.trim() : '',
     };
@@ -281,7 +285,8 @@ export function validateDevice(
         }
         const restPort = port(native.port);
         if (restPort === undefined) {
-            return { problem: problem('problemPort', String(native.port)) };
+            // A hand-edited object can hold any text here; it goes into the log.
+            return { problem: problem('problemPort', printable(native.port)) };
         }
         return { device: { id, name, transport: 'rest', host, port: restPort } };
     }
@@ -293,6 +298,34 @@ export function validateDevice(
         return { device: { id, name, transport: 'mqtt', topicId } };
     }
     return { problem: problem('problemTransport') };
+}
+
+/**
+ * A tablet's native as a device manager form sends it, in the stored form. The fields of the active
+ * transport stay as entered for validateDevice to judge. The others only wait for a switch back: they
+ * are stored with the right type and bounded, a port that is not valid as the stored port or 8080.
+ *
+ * @param id object ID segment, the default topic ID
+ * @param form transport, host, port and topic ID as entered; other keys are ignored
+ * @param enabled whether the tablet runs
+ * @param storedPort port kept when the form sends no valid port and the transport is not REST
+ */
+export function formNative(
+    id: string,
+    form: Record<string, unknown>,
+    enabled: boolean,
+    storedPort?: unknown,
+): Record<string, unknown> {
+    const host = text(form.host);
+    const topicId = normalizeTopicId(text(form.topicId) || id);
+    const rest = form.transport === 'rest';
+    return {
+        enabled,
+        transport: form.transport,
+        host: rest ? host : host.slice(0, HOST_MAX),
+        port: rest ? form.port : (port(form.port) ?? port(storedPort) ?? 8080),
+        topicId: form.transport === 'mqtt' ? topicId : topicId.slice(0, TOPIC_ID_MAX),
+    };
 }
 
 /** One device object as the Device Manager and the start see it. */

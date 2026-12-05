@@ -13,7 +13,7 @@ import {
     type JsonFormSchema,
     type MessageContext,
 } from '@iobroker/dm-utils';
-import { problem, translated, validateDevice, type Problem } from './config';
+import { formNative, problem, translated, validateDevice, type Problem } from './config';
 import { statesFor } from './objects';
 import {
     ADD_RULE,
@@ -21,7 +21,6 @@ import {
     FreekioskDeviceManager,
     SLIDE_MS,
     formSchema,
-    nativeOf,
     type TabletHost,
     type TabletView,
 } from './deviceManager';
@@ -73,6 +72,8 @@ class FakeHost implements TabletHost {
     /** getStateAsync rejects for IDs that start with this */
     public failStatesOf?: string;
     public views: TabletView[] = [];
+    /** Delays the device manager asked for with setTimeout */
+    public readonly timerDelays: number[] = [];
     public readonly log = {
         warn: (m: string): void => void this.warns.push(m),
         error: (m: string): void => void this.errors.push(m),
@@ -83,6 +84,18 @@ class FakeHost implements TabletHost {
     };
 
     public on(): void {}
+
+    /**
+     * Runs the callback right after the current turn, whatever the delay: calls made in one turn
+     * still meet one pending timer, and no test waits for the wall clock.
+     *
+     * @param callback the timer callback
+     * @param ms the delay asked for
+     */
+    public setTimeout(callback: () => void, ms: number): void {
+        this.timerDelays.push(ms);
+        setImmediate(callback);
+    }
 
     public getStateAsync(id: string): Promise<ioBroker.State | null | undefined> {
         const failed = this.failStatesOf !== undefined && id.startsWith(`${this.failStatesOf}.`);
@@ -203,11 +216,8 @@ describe('device manager: add', () => {
         expect(host.calls).to.deep.equal([
             {
                 method: 'addTablet',
-                args: [
-                    'hall',
-                    'Hall',
-                    { enabled: true, transport: 'rest', host: '192.168.1.50', port: 8080, topicId: '' },
-                ],
+                // The whole form: the backend picks and validates the fields.
+                args: ['hall', 'Hall', entered],
             },
         ]);
         expect(shown).to.have.length(1);
@@ -267,7 +277,9 @@ describe('device manager: add', () => {
         host.replies.addTablet = [new Error('')];
         const { ctx, shown } = fakeContext([entered]);
         expect(await runAdd(dm, ctx)).to.deep.equal({ refresh: false });
-        expect(shown.filter(s => s.kind === 'message').map(s => s.text)).to.deep.equal(['unknown error']);
+        expect(shown.filter(s => s.kind === 'message').map(s => s.text)).to.deep.equal([
+            translated(problem('problemFailed', 'unknown error')),
+        ]);
         expect(host.warns).to.deep.equal(['Device manager: add failed: unknown error']);
     });
 
@@ -290,7 +302,20 @@ describe('device manager: edit', () => {
         expect(host.calls).to.deep.equal([
             {
                 method: 'editTablet',
-                args: ['hall', 'Hall', { transport: 'mqtt', host: '192.168.1.50', port: 8080, topicId: 'hall' }],
+                // The whole form; enabled comes from the stored native, the backend keeps the stored one.
+                args: [
+                    'hall',
+                    'Hall',
+                    {
+                        enabled: true,
+                        name: 'Hall',
+                        transport: 'mqtt',
+                        host: '192.168.1.50',
+                        port: 8080,
+                        topicId: 'hall',
+                        _id: 'hall',
+                    },
+                ],
             },
         ]);
         expect(items(shown[0].schema)).to.not.have.property('id');
@@ -635,11 +660,11 @@ describe('device manager: controls', () => {
         const { host, dm } = setup();
         host.commandReply = state(70);
         const c = await control(dm, 'brightness');
-        const started = Date.now();
         const moves = [10, 0, 100, 70].map(v => Promise.resolve(c.handler?.('hall', 'brightness', v, ctx)));
         expect(host.calls).to.deep.equal([]);
         expect(await Promise.all(moves)).to.deep.equal([state(70), state(70), state(70), state(70)]);
-        expect(Date.now() - started).to.be.at.least(SLIDE_MS - 5);
+        // One timer of the adapter, which clears it on unload.
+        expect(host.timerDelays).to.deep.equal([SLIDE_MS]);
         expect(host.calls).to.deep.equal([{ method: 'sendTabletCommand', args: ['hall', 'screen.brightness', 70] }]);
 
         // The next drag is a new command
@@ -702,7 +727,9 @@ describe('device manager: controls', () => {
     it('getStateHandler returns the current state, or an ErrorResponse when there is none', async () => {
         const { host, dm } = setup();
         const screen = await control(dm, 'screen');
-        expect(await screen.getStateHandler?.('hall', 'screen', ctx)).to.have.nested.property('error.code', 1);
+        expect(await screen.getStateHandler?.('hall', 'screen', ctx)).to.deep.equal({
+            error: { code: 1, message: 'screen.on has no value yet' },
+        });
         host.states['hall.screen.on'] = state(false);
         expect(await screen.getStateHandler?.('hall', 'screen', ctx)).to.deep.equal(state(false));
     });
@@ -786,11 +813,14 @@ describe('device manager: details', () => {
         const { host, dm } = setup();
         host.failStatesOf = 'hall';
         const got = await items(dm);
-        expect(got._error).to.include({ type: 'staticText', text: 'db down' });
+        expect(got._error).to.deep.include({
+            type: 'staticText',
+            text: translated(problem('problemFailed', 'db down')),
+        });
         expect(host.warns).to.have.length(1);
 
         host.listTablets = () => Promise.reject(new Error('list down'));
-        expect((await items(dm))._error.text).to.equal('list down');
+        expect((await items(dm))._error.text).to.deep.equal(translated(problem('problemFailed', 'list down')));
     });
 });
 
@@ -857,7 +887,8 @@ describe('device manager: forms agree with the backend', () => {
     it('ADD_RULE disables Apply exactly when validateDevice refuses', () => {
         const disabled = rule(ADD_RULE);
         for (const data of cases) {
-            const refused = 'problem' in validateDevice(str(data.id), str(data.name), nativeOf(data));
+            const refused =
+                'problem' in validateDevice(str(data.id), str(data.name), formNative(str(data.id), data, true));
             expect(!!disabled(data), JSON.stringify(data)).to.equal(refused);
         }
     });
@@ -866,7 +897,8 @@ describe('device manager: forms agree with the backend', () => {
         const checks = validators(true);
         expect(checks).to.have.length(4);
         for (const data of cases.filter(d => d.transport === 'rest' || d.transport === 'mqtt')) {
-            const refused = 'problem' in validateDevice(str(data.id), str(data.name), nativeOf(data));
+            const refused =
+                'problem' in validateDevice(str(data.id), str(data.name), formNative(str(data.id), data, true));
             expect(
                 checks.every(c => c(data) === true),
                 JSON.stringify(data),
@@ -883,7 +915,7 @@ describe('device manager: forms agree with the backend', () => {
         )) {
             const edit: JsonFormData = { ...data, _id: data.id };
             delete edit.id;
-            const refused = 'problem' in validateDevice(String(data.id), 'x', nativeOf(edit));
+            const refused = 'problem' in validateDevice(String(data.id), 'x', formNative(String(data.id), edit, true));
             expect(!!disabled(edit), JSON.stringify(edit)).to.equal(refused);
             if (edit.transport === 'rest' || edit.transport === 'mqtt') {
                 expect(

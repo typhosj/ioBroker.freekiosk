@@ -7,9 +7,11 @@ import {
     checkAction,
     cleanName,
     english,
+    formNative,
     isEnabled,
     migrationRows,
     normalizeTopicId,
+    printable,
     problem,
     translated,
     validateDevice,
@@ -90,6 +92,106 @@ describe('validateDevice', () => {
     it('passes 64 as argument of the topic length problem', () => {
         const r = validateDevice('a', 'a', { ...mqttNative, topicId: 'x'.repeat(65) });
         expect('problem' in r && r.problem.args).to.deep.equal(['64']);
+    });
+});
+
+describe('formNative', () => {
+    const rest = { transport: 'rest', host: ' 192.168.1.50 ', port: 8080, topicId: '' };
+    const mqtt = { transport: 'mqtt', host: '', port: 8080, topicId: ' Wall Display ' };
+
+    it('stores the active fields as entered, trimmed, the topic ID in normal form', () => {
+        expect(formNative('hall', rest, true)).to.deep.equal({
+            enabled: true,
+            transport: 'rest',
+            host: '192.168.1.50',
+            port: 8080,
+            topicId: 'hall',
+        });
+        expect(formNative('k', mqtt, false)).to.deep.equal({
+            enabled: false,
+            transport: 'mqtt',
+            host: '',
+            port: 8080,
+            topicId: 'wall_display',
+        });
+    });
+
+    it('ignores other keys of the form, such as name, ID and enabled', () => {
+        const native = formNative('hall', { ...rest, name: 'x', id: 'y', _id: 'z', enabled: false }, true);
+        expect(Object.keys(native).sort()).to.deep.equal(['enabled', 'host', 'port', 'topicId', 'transport']);
+        expect(native.enabled).to.equal(true);
+    });
+
+    it('leaves an invalid active REST port and host for validateDevice to refuse', () => {
+        for (const port of [0, 65536, 1.5, '8080', null, undefined, Number.NaN]) {
+            const native = formNative('hall', { ...rest, port }, true);
+            expect(native.port, String(port)).to.deep.equal(port); // deep: NaN equals NaN
+            expect(keyOf(validateDevice('hall', 'Hall', native)), String(port)).to.equal('problemPort');
+        }
+        const long = formNative('hall', { ...rest, host: 'a'.repeat(300) }, true);
+        expect(long.host).to.have.length(300);
+        expect(keyOf(validateDevice('hall', 'Hall', long))).to.equal('problemHost');
+    });
+
+    it('leaves a too long active topic ID for validateDevice to refuse', () => {
+        const native = formNative('k', { ...mqtt, topicId: 'x'.repeat(65) }, true);
+        expect(native.topicId).to.have.length(65);
+        expect(keyOf(validateDevice('k', 'K', native))).to.equal('problemTopicLength');
+    });
+
+    it('keeps a valid inactive port at its boundaries', () => {
+        for (const port of [1, 65535]) {
+            expect(formNative('k', { ...mqtt, port }, true, 9000).port).to.equal(port);
+        }
+    });
+
+    it('stores an invalid inactive port as the stored port, else 8080', () => {
+        for (const port of [0, 65536, 1.5, -1, '8080', null, undefined, Number.NaN, { a: 1 }]) {
+            const label = JSON.stringify(port) ?? 'undefined';
+            expect(formNative('k', { ...mqtt, port }, true, 9000).port, label).to.equal(9000);
+            expect(formNative('k', { ...mqtt, port }, true).port, label).to.equal(8080);
+            for (const stored of [0, 70000, '9000', null]) {
+                expect(formNative('k', { ...mqtt, port }, true, stored).port, `${label}/${String(stored)}`).to.equal(
+                    8080,
+                );
+            }
+        }
+    });
+
+    it('bounds the inactive host and topic ID, and stores a host of another type as empty', () => {
+        expect(formNative('k', { ...mqtt, host: 'a'.repeat(254) }, true).host).to.equal('a'.repeat(253));
+        expect(formNative('k', { ...mqtt, host: 'a'.repeat(253) }, true).host).to.equal('a'.repeat(253));
+        expect(formNative('k', { ...mqtt, host: 5 }, true).host).to.equal('');
+        expect(formNative('hall', { ...rest, topicId: 'x'.repeat(65) }, true).topicId).to.equal('x'.repeat(64));
+        expect(formNative('hall', { ...rest, topicId: 'x'.repeat(64) }, true).topicId).to.equal('x'.repeat(64));
+        expect(formNative('hall', { ...rest, topicId: { a: 1 } }, true).topicId).to.equal('hall');
+    });
+
+    it('bounds both host and topic ID for an unknown transport, which validateDevice refuses', () => {
+        const native = formNative('a', { transport: 'x', host: 'a'.repeat(300), topicId: 'x'.repeat(100) }, true);
+        expect(native.host).to.have.length(253);
+        expect(native.topicId).to.have.length(64);
+        expect(keyOf(validateDevice('a', 'a', native))).to.equal('problemTransport');
+    });
+});
+
+describe('printable', () => {
+    it('replaces control and non-ASCII characters and caps at 64 characters', () => {
+        expect(printable('a\nb\u0000ä')).to.equal('a?b??');
+        expect(printable('x'.repeat(65))).to.equal('x'.repeat(64));
+        expect(printable(8080)).to.equal('8080');
+        expect(printable(undefined)).to.equal('undefined');
+    });
+
+    it('keeps a hand-edited port value out of the log as it is', () => {
+        const r = validateDevice('a', 'a', { ...restNative, port: `1\nERROR forged line${'x'.repeat(100)}` });
+        expect('problem' in r && r.problem.args[0]).to.equal(`1?ERROR forged line${'x'.repeat(45)}`);
+        const s = validateSettings({ ...base, mqttPort: 'x\r\n'.repeat(40) });
+        expect(s.settings.mqttProblem?.args[0])
+            .to.have.length(64)
+            .and.not.match(/[\r\n]/);
+        const i = validateSettings({ ...base, restInterval: 'a\nb' });
+        expect(i.errors[0].args[0]).to.equal('a?b');
     });
 });
 

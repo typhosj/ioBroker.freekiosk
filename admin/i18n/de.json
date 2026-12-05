@@ -41,6 +41,8 @@
     "problemStreamOff": "%s nicht gesendet; den Bildstream %s in den MQTT-Einstellungen von FreeKiosk einschalten",
     "problemRemoteControl": "Die Fernsteuerung ist in FreeKiosk deaktiviert; %s nicht ausgeführt",
     "problemCommandFailed": "%s fehlgeschlagen: %s",
+    "problemNoValue": "%s hat noch keinen Wert",
+    "problemFailed": "Fehlgeschlagen: %s",
     "Add tablet": "Tablet hinzufügen",
     "Edit tablet": "Tablet bearbeiten",
     "Edit": "Bearbeiten",
@@ -61,7 +63,7 @@
     "IP address": "IP-Adresse",
     "Battery": "Akku",
     "Screensaver on": "Bildschirmschoner an",
-    "screensaverHelp": "An zeigt den Bildschirmschoner von FreeKiosk sofort, Aus beendet ihn. Der automatische Bildschirmschoner bleibt, wie in FreeKiosk eingestellt",
+    "screensaverHelp": "An zeigt den Bildschirmschoner von FreeKiosk sofort und schaltet seinen automatischen Bildschirmschoner ein; Aus beendet nur einen gerade angezeigten Bildschirmschoner",
     "Brightness": "Helligkeit",
     "Volume": "Lautstärke"
 }

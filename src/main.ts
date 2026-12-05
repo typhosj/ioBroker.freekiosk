@@ -7,9 +7,10 @@ import {
     checkAction,
     cleanName,
     english,
+    formNative,
+    ID_RE,
     isEnabled,
     migrationRows,
-    normalizeTopicId,
     problem,
     validateDevice,
     validateSettings,
@@ -20,6 +21,7 @@ import {
     type Problem,
     type RestDevice,
     type TabletEntry,
+    type Transport,
 } from './lib/config';
 import { isObject } from './lib/guards';
 import { FreekioskDeviceManager, type TabletHost, type TabletView } from './lib/deviceManager';
@@ -46,7 +48,6 @@ interface Tablet {
     requestImage: Partial<Record<ImageKind, () => void>>;
 }
 
-const ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
 /** States listed in a refused delete */
 const CUSTOM_LISTED = 10;
 
@@ -72,29 +73,12 @@ function commandProblem(stateId: string, err: unknown): Problem {
 }
 
 /**
- * A tablet's native as the device manager forms send it, in the stored form.
+ * The states that take commands, subscribed while a tablet runs.
  *
- * @param id object ID segment, the default topic ID
- * @param form transport, host, port and topic ID as entered
- * @param enabled whether the tablet runs
- * @param storedPort port kept when the form sends no number and the transport is not REST
+ * @param transport the tablet's transport
  */
-function formNative(
-    id: string,
-    form: Record<string, unknown>,
-    enabled: boolean,
-    storedPort: unknown = 8080,
-): Record<string, unknown> {
-    // REST: validateDevice reports a wrong port. Otherwise the port only waits for a switch back to REST.
-    const fallback = typeof storedPort === 'number' && Number.isFinite(storedPort) ? storedPort : 8080;
-    const formPort = typeof form.port === 'number' && Number.isFinite(form.port) ? form.port : fallback;
-    return {
-        enabled,
-        transport: form.transport,
-        host: typeof form.host === 'string' ? form.host.trim() : '',
-        port: form.transport === 'rest' ? form.port : formPort,
-        topicId: normalizeTopicId((typeof form.topicId === 'string' && form.topicId.trim()) || id),
-    };
+function commandStates(transport: Transport): StateDef[] {
+    return statesFor(transport).filter(s => s.write);
 }
 
 function commonOf(def: StateDef): ioBroker.StateCommon {
@@ -310,7 +294,7 @@ class Freekiosk extends utils.Adapter implements TabletHost {
                 await this.ensureBroker();
                 this.broker?.addTopic(device.topicId);
             }
-            for (const def of statesFor(device.transport).filter(s => s.write)) {
+            for (const def of commandStates(device.transport)) {
                 await this.subscribeStatesAsync(`${device.id}.${def.id}`);
             }
         } catch (err) {
@@ -343,7 +327,7 @@ class Freekiosk extends utils.Adapter implements TabletHost {
             }
             this.tablets.delete(id);
             try {
-                for (const def of statesFor(config.transport).filter(s => s.write)) {
+                for (const def of commandStates(config.transport)) {
                     await this.unsubscribeStatesAsync(`${id}.${def.id}`);
                 }
                 await this.setStateAsync(`${id}.info.online`, false, true);

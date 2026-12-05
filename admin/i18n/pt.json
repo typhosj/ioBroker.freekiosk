@@ -41,6 +41,8 @@
     "problemStreamOff": "%s não enviado; ative o fluxo de imagens %s nas definições MQTT do FreeKiosk",
     "problemRemoteControl": "O controlo remoto está desativado no FreeKiosk; %s não executado",
     "problemCommandFailed": "%s falhou: %s",
+    "problemNoValue": "%s ainda não tem valor",
+    "problemFailed": "Falhou: %s",
     "Add tablet": "Adicionar tablet",
     "Edit tablet": "Editar tablet",
     "Edit": "Editar",
@@ -61,7 +63,7 @@
     "IP address": "Endereço IP",
     "Battery": "Bateria",
     "Screensaver on": "Proteção de ecrã ligada",
-    "screensaverHelp": "Ligado mostra já a proteção de ecrã do FreeKiosk; desligado termina-a. A proteção automática fica como definida no FreeKiosk",
+    "screensaverHelp": "Ligado mostra já a proteção de ecrã do FreeKiosk e liga a sua proteção automática; desligado apenas termina uma proteção de ecrã que está a ser mostrada",
     "Brightness": "Brilho",
     "Volume": "Volume"
 }

@@ -41,6 +41,8 @@
     "problemStreamOff": "未发送 %s；请在 FreeKiosk 的 MQTT 设置中开启 %s 图像流",
     "problemRemoteControl": "FreeKiosk 中已禁用远程控制；未执行 %s",
     "problemCommandFailed": "%s 失败：%s",
+    "problemNoValue": "%s 还没有值",
+    "problemFailed": "失败：%s",
     "Add tablet": "添加平板",
     "Edit tablet": "编辑平板",
     "Edit": "编辑",
@@ -61,7 +63,7 @@
     "IP address": "IP 地址",
     "Battery": "电池",
     "Screensaver on": "屏幕保护开启",
-    "screensaverHelp": "开启会立即显示 FreeKiosk 的屏幕保护，关闭会结束屏幕保护。自动屏幕保护保持 FreeKiosk 中的设置",
+    "screensaverHelp": "开启会立即显示 FreeKiosk 的屏幕保护并开启其自动屏幕保护；关闭只会结束正在显示的屏幕保护",
     "Brightness": "亮度",
     "Volume": "音量"
 }

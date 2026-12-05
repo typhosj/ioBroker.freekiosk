@@ -41,6 +41,8 @@
     "problemStreamOff": "%s не надіслано; увімкніть потік зображень %s в налаштуваннях MQTT у FreeKiosk",
     "problemRemoteControl": "Віддалене керування вимкнено у FreeKiosk; %s не виконано",
     "problemCommandFailed": "%s не вдалося: %s",
+    "problemNoValue": "%s ще не має значення",
+    "problemFailed": "Помилка: %s",
     "Add tablet": "Додати планшет",
     "Edit tablet": "Редагувати планшет",
     "Edit": "Редагувати",
@@ -61,7 +63,7 @@
     "IP address": "IP-адреса",
     "Battery": "Батарея",
     "Screensaver on": "Заставку увімкнено",
-    "screensaverHelp": "Увімк. одразу показує заставку FreeKiosk, вимк. завершує її. Автоматична заставка лишається, як налаштовано у FreeKiosk",
+    "screensaverHelp": "Увімк. одразу показує заставку FreeKiosk і вмикає її автоматичну заставку; вимк. лише завершує показану заставку",
     "Brightness": "Яскравість",
     "Volume": "Гучність"
 }

@@ -81,22 +81,6 @@ function hostPort(host: string, port: number): string {
     return isIP(host) === 6 ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
-function failure(text: string): ErrorResponse {
-    return { error: { code: 1, message: text } };
-}
-
-/**
- * The tablet settings of a form, as entered: form data is untrusted, the backend validates it.
- *
- * @param data form data
- * @param enabled set for a new tablet
- */
-export function nativeOf(data: JsonFormData, enabled?: boolean): Record<string, unknown> {
-    const d: Record<string, unknown> = data;
-    const fields = { transport: d.transport, host: d.host, port: d.port, topicId: d.topicId };
-    return enabled === undefined ? fields : { enabled, ...fields };
-}
-
 // The checks of validateDevice as admin expressions over `data`. Field validators and Apply rules are
 // built from the same snippets, so they cannot drift apart.
 const TRANSPORT_OK = `['rest', 'mqtt'].includes(data.transport)`;
@@ -191,22 +175,16 @@ export const SLIDE_MS = 250;
 const NONE: DeviceRefreshResponse<string> = { refresh: 'none' };
 const DEVICES: DeviceRefreshResponse<string> = { refresh: 'devices' };
 
-/** Device Manager tab: add/edit forms, tablet cards and controls. All work happens in the adapter. */
+/**
+ * Device Manager tab: add/edit forms, tablet cards and controls. All work happens in the adapter. No
+ * communication state: cards follow states through stateId bindings.
+ */
 export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & TabletHost> {
     /** Slider moves waiting to be sent, by tablet and state */
     private readonly sliding = new Map<
         string,
         { value: ioBroker.StateValue; done: Promise<ioBroker.State | ErrorResponse> }
     >();
-
-    /**
-     * No communication state: cards follow states through stateId bindings.
-     *
-     * @param adapter the adapter, which does all the work
-     */
-    public constructor(adapter: AdapterInstance & TabletHost) {
-        super(adapter);
-    }
 
     protected getInstanceInfo(): InstanceDetails {
         return {
@@ -241,7 +219,7 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
                     id: v.id,
                     name: v.name,
                     enabled: v.enabled,
-                    status: { warning: message(err) },
+                    status: { warning: translated(problem('problemFailed', message(err))) },
                     actions,
                 });
             }
@@ -353,7 +331,7 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
             }
         } catch (err) {
             this.log.warn(`Device manager: details of ${id} failed: ${message(err)}`);
-            items._error = { type: 'staticText', text: message(err), ...FULL };
+            items._error = { type: 'staticText', text: translated(problem('problemFailed', message(err))), ...FULL };
         }
         return { id, schema: { type: 'panel', items } };
     }
@@ -396,8 +374,9 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
         }
         const entry = {
             value,
+            // The adapter's timer is cleared on unload; the answer then never comes, as dm-gui is gone.
             done: new Promise<ioBroker.State | ErrorResponse>(resolve =>
-                setTimeout(() => {
+                this.adapter.setTimeout(() => {
                     this.sliding.delete(key);
                     resolve(this.command(id, stateId, entry.value));
                 }, SLIDE_MS),
@@ -409,14 +388,18 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
 
     private actionsOf(v: TabletView): DeviceAction<string>[] {
         return [
-            { id: ACTIONS.ENABLE_DISABLE, handler: (_id, context) => this.toggle(v, context) },
+            {
+                id: ACTIONS.ENABLE_DISABLE,
+                handler: (_id, context) =>
+                    this.act('enable/disable', context, () => this.adapter.setTabletEnabled(v.id, !v.enabled)),
+            },
             { id: 'edit', icon: 'edit', description: ui('Edit'), handler: (_id, context) => this.edit(v, context) },
             {
                 id: 'delete',
                 icon: 'delete',
                 description: ui('Delete'),
                 confirmation: true,
-                handler: (_id, context) => this.remove(v.id, context),
+                handler: (_id, context) => this.act('delete', context, () => this.adapter.deleteTablet(v.id)),
             },
         ];
     }
@@ -435,7 +418,7 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
         } catch (err) {
             this.log.warn(`Device manager: ${action} failed: ${message(err)}`);
             try {
-                await context.showMessage(message(err));
+                await context.showMessage(translated(problem('problemFailed', message(err))));
             } catch {
                 // The dialog is gone; the log has the reason.
             }
@@ -458,7 +441,7 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
                     return { refresh: false };
                 }
                 data = { ...data, ...result };
-                const p = await this.adapter.addTablet(str(data.id), str(data.name), nativeOf(data, true));
+                const p = await this.adapter.addTablet(str(data.id), str(data.name), data);
                 if (!p) {
                     return { refresh: true };
                 }
@@ -492,7 +475,7 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
                     return NONE;
                 }
                 data = { ...data, ...result };
-                const p = await this.adapter.editTablet(v.id, str(data.name), nativeOf(data));
+                const p = await this.adapter.editTablet(v.id, str(data.name), data);
                 if (!p) {
                     return DEVICES;
                 }
@@ -501,20 +484,20 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
         });
     }
 
-    private toggle(v: TabletView, context: ActionContext): Promise<DeviceRefreshResponse<string>> {
-        return this.guard('enable/disable', context, NONE, async () => {
-            const p = await this.adapter.setTabletEnabled(v.id, !v.enabled);
-            if (p) {
-                await context.showMessage(translated(p));
-                return NONE;
-            }
-            return DEVICES;
-        });
-    }
-
-    private remove(id: string, context: ActionContext): Promise<DeviceRefreshResponse<string>> {
-        return this.guard('delete', context, NONE, async () => {
-            const p = await this.adapter.deleteTablet(id);
+    /**
+     * A card action without a form: shows why it was refused, or reloads the cards.
+     *
+     * @param action name for the log
+     * @param context the dialog
+     * @param run the adapter call; resolves with why it was refused
+     */
+    private act(
+        action: string,
+        context: ActionContext,
+        run: () => Promise<Problem | undefined>,
+    ): Promise<DeviceRefreshResponse<string>> {
+        return this.guard(action, context, NONE, async () => {
+            const p = await run();
             if (p) {
                 await context.showMessage(translated(p));
                 return NONE;
@@ -549,21 +532,38 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
             if (!('key' in r)) {
                 return r;
             }
-            // In the system language; translated() keeps "$&" and similar in an argument literal.
-            const text = translated(r);
-            return failure(text[this.adapter.language] ?? text.en);
+            return this.failure(r);
         } catch (err) {
             this.log.warn(`Device manager: ${stateId} failed: ${message(err)}`);
-            return failure(message(err));
+            return this.failure(problem('problemFailed', message(err)));
         }
     }
 
     private async current(id: string, stateId: string): Promise<ioBroker.State | ErrorResponse> {
         try {
-            return (await this.adapter.getStateAsync(`${id}.${stateId}`)) ?? failure(`${stateId} has no value`);
+            return (
+                (await this.adapter.getStateAsync(`${id}.${stateId}`)) ??
+                this.failure(problem('problemNoValue', stateId))
+            );
+        } catch (err) {
+            this.log.warn(`Device manager: reading ${stateId} failed: ${message(err)}`);
+            return this.failure(problem('problemFailed', message(err)));
+        }
+    }
+
+    /**
+     * An error answer for a control, in the system language: dm-gui shows a plain text there.
+     * translated() keeps "            return (await this.adapter.getStateAsync(`${id}.${stateId}`)) ?? failure(`${stateId} has no value`);
         } catch (err) {
             this.log.warn(`Device manager: reading ${stateId} failed: ${message(err)}`);
             return failure(message(err));
         }
+    }" and similar in an argument literal.
+     *
+     * @param p why it failed
+     */
+    private failure(p: Problem): ErrorResponse {
+        const text = translated(p);
+        return { error: { code: 1, message: text[this.adapter.language] ?? text.en } };
     }
 }

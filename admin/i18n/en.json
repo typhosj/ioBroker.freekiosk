@@ -41,6 +41,8 @@
     "problemStreamOff": "%s not sent; turn on the %s image stream in FreeKiosk's MQTT settings",
     "problemRemoteControl": "Remote control is disabled in FreeKiosk; %s not executed",
     "problemCommandFailed": "%s failed: %s",
+    "problemNoValue": "%s has no value yet",
+    "problemFailed": "Failed: %s",
     "Add tablet": "Add tablet",
     "Edit tablet": "Edit tablet",
     "Edit": "Edit",
@@ -61,7 +63,7 @@
     "IP address": "IP address",
     "Battery": "Battery",
     "Screensaver on": "Screensaver on",
-    "screensaverHelp": "On shows FreeKiosk's screensaver now; off ends it. The automatic screensaver stays as set in FreeKiosk",
+    "screensaverHelp": "On shows FreeKiosk's screensaver now and switches its automatic screensaver on; off only ends a screensaver that is showing",
     "Brightness": "Brightness",
     "Volume": "Volume"
 }
