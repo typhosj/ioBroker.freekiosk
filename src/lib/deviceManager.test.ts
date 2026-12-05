@@ -441,7 +441,9 @@ describe('device manager: cards', () => {
     it('has switches, sliders and reload while running, no controls when stopped', async () => {
         const { host, dm } = setup([restView(), { ...mqttView(), running: false }]);
         host.states['hall.screen.on'] = state(true);
+        // The last command says off, the tablet reports the screensaver showing: the switch follows the tablet
         host.states['hall.screen.screensaver'] = state(false);
+        host.states['hall.screen.screensaverActive'] = state(true);
         host.states['hall.audio.volume'] = state(40);
         const [running, stopped] = await cards(dm);
         expect(running.controls?.map(c => c.id)).to.deep.equal([
@@ -463,8 +465,8 @@ describe('device manager: cards', () => {
             type: 'switch',
             label: I18n.getTranslatedObject('Screensaver on'),
             description: I18n.getTranslatedObject('screensaverHelp'),
-            stateId: 'freekiosk.0.hall.screen.screensaver',
-            state: state(false),
+            stateId: 'freekiosk.0.hall.screen.screensaverActive',
+            state: state(true),
         });
         expect(running.controls?.[2]).to.deep.include({
             type: 'slider',
@@ -591,11 +593,14 @@ describe('device manager: controls', () => {
         });
     });
 
-    it('screensaver sends screen.screensaver', async () => {
+    it('screensaver sends screen.screensaver and reads screensaverActive', async () => {
         const { host, dm } = setup();
         const c = await control(dm, 'screensaver');
         expect(await c.handler?.('hall', 'screensaver', true, ctx)).to.deep.equal(state(true));
         expect(host.calls).to.deep.equal([{ method: 'sendTabletCommand', args: ['hall', 'screen.screensaver', true] }]);
+        host.states['hall.screen.screensaver'] = state(true);
+        host.states['hall.screen.screensaverActive'] = state(false);
+        expect(await c.getStateHandler?.('hall', 'screensaver', ctx)).to.deep.equal(state(false));
     });
 
     it('a slider sends once after a drag, with the last value, and answers every move', async () => {

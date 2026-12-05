@@ -61,7 +61,7 @@
     "IP address": "IP 地址",
     "Battery": "电池",
     "Screensaver on": "屏幕保护开启",
-    "screensaverHelp": "打开或关闭 FreeKiosk 的屏幕保护。FreeKiosk 不报告此设置，开关显示最后发送的设置",
+    "screensaverHelp": "开启会立即显示 FreeKiosk 的屏幕保护；关闭会结束屏幕保护，并停用自动屏幕保护，直到再次开启",
     "Brightness": "亮度",
     "Volume": "音量"
 }

@@ -61,7 +61,7 @@
     "IP address": "IP address",
     "Battery": "Battery",
     "Screensaver on": "Screensaver on",
-    "screensaverHelp": "Turns FreeKiosk's screensaver on or off. FreeKiosk does not report this setting; the switch shows the last setting sent",
+    "screensaverHelp": "On shows FreeKiosk's screensaver now; off ends it and turns the automatic screensaver off until it is switched on again",
     "Brightness": "Brightness",
     "Volume": "Volume"
 }

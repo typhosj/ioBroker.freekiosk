@@ -61,7 +61,7 @@
     "IP address": "IP-Adresse",
     "Battery": "Akku",
     "Screensaver on": "Bildschirmschoner an",
-    "screensaverHelp": "Schaltet den Bildschirmschoner von FreeKiosk ein oder aus. FreeKiosk meldet diese Einstellung nicht; der Schalter zeigt die zuletzt gesendete",
+    "screensaverHelp": "An zeigt den Bildschirmschoner von FreeKiosk sofort; Aus beendet ihn und schaltet den automatischen Bildschirmschoner ab, bis er wieder eingeschaltet wird",
     "Brightness": "Helligkeit",
     "Volume": "Lautstärke"
 }

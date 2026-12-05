@@ -884,6 +884,9 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(reply.result.state).to.include({ val: 30, ack: true });
                 expect(rest.requests.filter(r => r.startsWith('POST /api/brightness'))).to.have.length(1);
 
+                reply = await dm(harness, 'dm:deviceControlState', { deviceId: 'hall', controlId: 'screensaver' });
+                expect(reply.result.state.val).to.equal(restStatus.data.screen.screensaverActive);
+
                 const details = await dm(harness, 'dm:deviceDetails', 'hall');
                 expect(details.schema.items.info_version.data).to.equal(restStatus.data.device.version);
                 expect(details.schema.items.battery_level).to.include({

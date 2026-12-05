@@ -267,15 +267,18 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
                     handler: (_id, _control, state: ControlState) => this.command(v.id, 'screen.on', state),
                     getStateHandler: () => this.current(v.id, 'screen.on'),
                 },
+                // Shows screensaverActive, which FreeKiosk reports, like its Home Assistant switch: on
+                // shows the screensaver at once, off ends and disables it. screen.screensaver only holds
+                // the last command sent from ioBroker.
                 {
                     id: 'screensaver',
                     type: 'switch',
                     label: ui('Screensaver on'),
                     description: ui('screensaverHelp'),
-                    stateId: `${base}.screen.screensaver`,
-                    state: (await this.adapter.getStateAsync(`${v.id}.screen.screensaver`)) ?? undefined,
+                    stateId: `${base}.screen.screensaverActive`,
+                    state: (await this.adapter.getStateAsync(`${v.id}.screen.screensaverActive`)) ?? undefined,
                     handler: (_id, _control, state: ControlState) => this.command(v.id, 'screen.screensaver', state),
-                    getStateHandler: () => this.current(v.id, 'screen.screensaver'),
+                    getStateHandler: () => this.current(v.id, 'screen.screensaverActive'),
                 },
                 await this.slider(v.id, 'brightness', 'screen.brightness', ui('Brightness')),
                 await this.slider(v.id, 'volume', 'audio.volume', ui('Volume')),
