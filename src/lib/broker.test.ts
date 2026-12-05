@@ -1,8 +1,15 @@
 import { expect } from 'chai';
 import type { EventEmitter } from 'node:events';
-import { connect } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import { connectAsync, type IClientOptions, type MqttClient } from 'mqtt';
-import { Broker, parseTopic, STATE_MAX_BYTES, type BrokerEvents } from './broker';
+import {
+    Broker,
+    CONNECT_TIMEOUT_MS,
+    parseTopic,
+    PRELOGIN_PER_ADDRESS,
+    STATE_MAX_BYTES,
+    type BrokerEvents,
+} from './broker';
 
 type Call = [string, ...unknown[]];
 
@@ -65,6 +72,9 @@ describe('parseTopic', () => {
             'freekiosk/lobby/',
             'other/lobby/state',
             'freekiosklobby/state',
+            'freekiosk/+/set/#',
+            'freekiosk/#/state',
+            'freekiosk/a+b/state',
         ]) {
             expect(parseTopic('freekiosk', topic), topic).to.equal(undefined);
         }
@@ -355,6 +365,63 @@ describe('Broker', () => {
             code = (err as NodeJS.ErrnoException).code ?? '';
         }
         expect(code).to.equal('EADDRINUSE');
+    });
+
+    it('refuses a subscription with a wildcard in place of the topic id', async () => {
+        await broker.close();
+        // "_" is the normal form of "+", so the level would otherwise bind to this tablet.
+        broker = await Broker.start(
+            { port: 0, baseTopic: 'freekiosk', user: 'iob', password: 'secret', topicIds: ['_', 'kitchen'] },
+            rec.events,
+        );
+        const client = await tablet();
+        for (const topic of ['freekiosk/+/set/#', 'freekiosk/#']) {
+            expect(await rejection(client.subscribeAsync(topic)), topic).to.contain('Subscribe error');
+        }
+        // The client is bound to nothing and can still take its own topic id.
+        await client.publishAsync('freekiosk/kitchen/availability', 'online');
+        await until(() => broker.isOnline('kitchen'));
+        expect(broker.isOnline('_')).to.equal(false);
+    });
+
+    it('closes a connection that sends no CONNECT in time', () => {
+        expect((aedesOf(broker) as unknown as { connectTimeout: number }).connectTimeout).to.equal(CONNECT_TIMEOUT_MS);
+    });
+
+    it('accepts at most four connections without login per address', async () => {
+        const idle: Socket[] = [];
+        const open = async (): Promise<{ socket: Socket; closed: () => boolean }> => {
+            const socket = connect(broker.port, '127.0.0.1');
+            socket.on('error', () => undefined);
+            let closed = false;
+            socket.on('close', () => (closed = true));
+            await new Promise<void>(resolve => socket.once('connect', resolve));
+            return { socket, closed: () => closed };
+        };
+        try {
+            for (let i = 0; i < PRELOGIN_PER_ADDRESS; i++) {
+                idle.push((await open()).socket);
+            }
+            const fifth = await open();
+            idle.push(fifth.socket);
+            await until(fifth.closed, 1500);
+
+            // A closed idle connection frees its place; a successful login frees it as well.
+            idle[0].destroy();
+            await until(() => {
+                const sockets = (broker as unknown as { waiting: Map<string, number> }).waiting;
+                return [...sockets.values()].every(n => n < PRELOGIN_PER_ADDRESS);
+            });
+            await tablet();
+            const again = await open();
+            idle.push(again.socket);
+            await new Promise(resolve => setTimeout(resolve, 300));
+            expect(again.closed()).to.equal(false);
+        } finally {
+            for (const socket of idle) {
+                socket.destroy();
+            }
+        }
     });
 
     it('refuses to publish to an offline tablet', async () => {

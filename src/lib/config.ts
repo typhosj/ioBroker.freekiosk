@@ -42,6 +42,17 @@ const HOSTNAME_RE =
 const TOPIC_ID_MAX = 64;
 
 /**
+ * Printable, bounded form of an untrusted value for log lines and messages.
+ *
+ * @param value untrusted value
+ */
+export function printable(value: unknown): string {
+    return String(value)
+        .replace(/[^\x20-\x7e]/g, '?')
+        .slice(0, 64);
+}
+
+/**
  * Normal form of an MQTT topic ID: lowercase, every character other than a-z, 0-9, _ and - as _.
  * The broker normalizes the topic level a tablet publishes under the same way, so the spelling of
  * FreeKiosk's device name (KFTRPWI, Wall Display) does not matter.
