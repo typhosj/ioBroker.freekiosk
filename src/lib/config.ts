@@ -365,7 +365,7 @@ const NAME_MAX = 64;
 export function cleanName(value: unknown, id: string, language: string): string {
     const raw: unknown = isObject(value) ? (value[language] ?? value.en) : value;
     // eslint-disable-next-line no-control-regex -- control characters are exactly what is removed
-    const stripped = typeof raw === 'string' ? raw.replace(/[ --]/g, '') : '';
+    const stripped = typeof raw === 'string' ? raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, '') : '';
     return stripped.trim().slice(0, NAME_MAX).trim() || id;
 }
 

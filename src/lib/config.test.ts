@@ -398,6 +398,7 @@ describe('validateDevice', () => {
 describe('cleanName', () => {
     it('cleans names', () => {
         expect(cleanName('  Hall  ', 'id', 'en')).to.equal('Hall');
+        expect(cleanName('a\u0085b\u009fc', 'id', 'en')).to.equal('abc');
         expect(cleanName('a\u0000b\u001fc\u007f', 'id', 'en')).to.equal('abc');
         expect(cleanName('x'.repeat(64), 'id', 'en')).to.have.length(64);
         expect(cleanName('x'.repeat(65), 'id', 'en')).to.have.length(64);
