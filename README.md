@@ -56,11 +56,11 @@ The fields of a tablet:
 * **Host and port** (REST only): a hostname or IP address without `http://`, path or IPv6 zone (`%wlan0`); the port defaults to 8080.
 * **Topic ID** (MQTT only): FreeKiosk's device name from its MQTT settings, at most 64 characters; empty uses the object ID. FreeKiosk sends the name unchanged (for example the model name `KFTRPWI`); the adapter compares it in lowercase with every character other than `a-z`, `0-9`, `_` and `-` as `_`, so `KFTRPWI` and `kftrpwi`, or `Wall Display` and `wall_display`, are the same tablet. Topic IDs must be unique in that form.
 
-While the MQTT tab is incomplete (port, base topic, user or password), an MQTT tablet cannot be added or enabled, and an enabled tablet cannot be switched to MQTT; the message tells you to fill in the MQTT tab first. A disabled tablet can be switched to MQTT and enabled once the MQTT tab is complete.
+While the MQTT tab is incomplete (port, base topic, user or password), an MQTT tablet cannot be added or enabled, and an enabled tablet cannot be saved with MQTT, whether you switch it to MQTT or it already uses MQTT; the message tells you to fill in the MQTT tab first. A disabled tablet can be edited and switched to MQTT, and enabled once the MQTT tab is complete.
 
 ### Updating from 0.1.x
 
-The first start of this version converts the device table of the instance settings into device objects, one per row, and keeps the table's settings. Nothing is deleted. After that the table no longer exists in the settings, and the JSON export of the instance settings no longer contains the tablets (an object backup does).
+The first start of this version converts the device table of the instance settings into device objects, one per row, and keeps the table's settings. Nothing is deleted. Rows without a usable object ID, rows whose object ID is used twice (regardless of case) and rows beyond the 50th are not converted: the log lists each of them as a warning with its name, transport, host, port and topic ID, so you can add them again in the Device Manager. After that the table no longer exists in the settings, and the JSON export of the instance settings no longer contains the tablets (an object backup does).
 
 If you go back to 0.1.x afterwards, that version finds no tablets and deletes nothing. But saving the 0.1.x instance settings stores an empty table, and the next 0.1.x start then deletes every tablet whose states have no custom settings. Re-enter the tablets with their old object IDs in the 0.1.x settings before you save them.
 
@@ -68,7 +68,7 @@ If you go back to 0.1.x afterwards, that version finds no tablets and deletes no
 
 The built-in broker and FreeKiosk's REST API are not encrypted. Keep both inside your LAN, never forward their ports to the internet, and use a broker password that you use nowhere else.
 
-Whoever may send messages to the adapter instance can add, change and delete tablets, and the REST API key is sent to the host entered for a tablet. ioBroker allows this only for the administrator group by default; keep the `sendto` permission with administrators.
+Whoever may send messages to the adapter instance can add, change and delete tablets, and the REST API key is sent to the host entered for a tablet. ioBroker allows this only for the administrator group by default; keep the `sendto` permission with administrators. The same applies to whoever may change the adapter's objects, because a tablet's host is stored in its device object.
 
 ## States
 
@@ -119,7 +119,10 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
 * (typhosj) (breaking) Tablets are now added, edited and deleted in the Device Manager (tab "Tablets" and admin sidebar) instead of the table in the instance settings; changes apply at once without a restart (issue #5). The first start migrates the table to device objects. Requires admin 7.8.21 or newer. After a downgrade to 0.1.x, re-enter the tablets before saving the settings.
 * (typhosj) `info.connection` is true only while at least one tablet is enabled, every enabled tablet runs and every running tablet is online.
 * (typhosj) The MQTT broker starts with the first MQTT tablet and is tried again when an MQTT tablet is added, edited or enabled.
-* (typhosj) Objects with custom settings such as history are no longer deleted: a deleted tablet keeps its objects, and a tablet switched to REST keeps its MQTT-only states, until the custom settings are removed
+* (typhosj) The Device Manager cards have controls for screen, screensaver, brightness, volume and page reload, and a details dialog with FreeKiosk version, Android version, IP address and battery level
+* (typhosj) Objects with custom settings such as history are no longer deleted: deleting such a tablet is refused with a list of these states, and a tablet switched to REST keeps its MQTT-only states until the custom settings are removed
+* (typhosj) MQTT: the broker closes a connection that sends no login within 10 s and accepts at most 4 connections without login from one address, so idle connections from one host can no longer lock the tablets out
+* (typhosj) MQTT: a subscription with a wildcard in place of the topic ID is refused
 * (@GermanBluefox) The port of the MQTT broker is reported to js-controller 8, which warns when a port is used twice
 
 ### 0.1.0 (2026-11-05)
