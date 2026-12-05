@@ -360,4 +360,77 @@ describe('Broker', () => {
     it('refuses to publish to an offline tablet', async () => {
         expect(await rejection(broker.publish('hall', 'reload', 'PRESS'))).to.contain('not connected');
     });
+
+    describe('topic ids at runtime', () => {
+        const maxConnections = (): number =>
+            (broker as unknown as { server: { maxConnections: number } }).server.maxConnections;
+
+        async function restart(topicIds: string[]): Promise<void> {
+            await broker.close();
+            broker = await Broker.start(
+                { port: 0, baseTopic: 'freekiosk', user: 'iob', password: 'secret', topicIds },
+                rec.events,
+            );
+        }
+
+        it('accepts a topic id added while running', async () => {
+            await restart([]);
+            expect(maxConnections()).to.equal(5);
+            const before = await tablet();
+            await before.publishAsync('freekiosk/lobby/state', '{}');
+            await until(() => rec.calls.some(c => c[0] === 'unknownTablet'));
+            expect(rec.calls).to.deep.include(['unknownTablet', 'lobby']);
+            broker.addTopic('lobby');
+            expect(maxConnections()).to.equal(6);
+            const client = await tablet();
+            await client.publishAsync('freekiosk/lobby/availability', 'online');
+            await client.publishAsync('freekiosk/lobby/state', '{"a":1}');
+            await until(() => rec.calls.some(c => c[0] === 'status'));
+            expect(rec.calls).to.deep.include(['online', 'lobby', true]);
+            expect(rec.calls).to.deep.include(['status', 'lobby', { a: 1 }]);
+        });
+
+        it('forgets a topic id removed while running', async () => {
+            await restart(['lobby']);
+            expect(maxConnections()).to.equal(6);
+            const client = await tablet();
+            await client.subscribeAsync('freekiosk/lobby/set/#');
+            await client.publishAsync('freekiosk/lobby/availability', 'online');
+            await until(() => broker.isOnline('lobby'));
+            broker.removeTopic('lobby');
+            await until(() => !client.connected);
+            expect(maxConnections()).to.equal(5);
+            expect(rec.calls.filter(c => c[0] === 'online')).to.deep.equal([['online', 'lobby', true]]);
+            expect(broker.isOnline('lobby')).to.equal(false);
+            expect(await rejection(broker.publish('lobby', 'screen', 'OFF'))).to.contain('not connected');
+            const again = await tablet();
+            const granted = await again.subscribeAsync('freekiosk/lobby/set/#').catch((err: unknown) => {
+                const packet = (err as { packet?: { granted?: number[] } }).packet;
+                if (!packet?.granted) {
+                    throw err;
+                }
+                return packet.granted.map(qos => ({ qos }));
+            });
+            expect(granted.map(g => g.qos)).to.deep.equal([128]);
+            // A fresh spelling: the unknown report is once per name and 'lobby' was never reported.
+            await again.publishAsync('freekiosk/Lobby/state', '{}');
+            await until(() => rec.calls.some(c => c[0] === 'unknownTablet'));
+            expect(rec.calls).to.deep.include(['unknownTablet', 'Lobby']);
+            expect(rec.calls.filter(c => c[0] === 'status')).to.have.length(0);
+        });
+
+        it('reports a problem again after the topic id was removed and added', async () => {
+            await restart(['lobby']);
+            const big = 'x'.repeat(STATE_MAX_BYTES + 1);
+            const first = await tablet();
+            await first.publishAsync('freekiosk/lobby/state', big);
+            await until(() => rec.calls.filter(c => c[0] === 'dropped').length === 1);
+            broker.removeTopic('lobby');
+            broker.addTopic('lobby');
+            await until(() => !first.connected);
+            const second = await tablet();
+            await second.publishAsync('freekiosk/lobby/state', big);
+            await until(() => rec.calls.filter(c => c[0] === 'dropped').length === 2);
+        });
+    });
 });

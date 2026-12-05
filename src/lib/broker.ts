@@ -301,6 +301,36 @@ export class Broker {
         });
     }
 
+    /**
+     * Accepts a tablet topic ID from now on.
+     *
+     * @param topicId tablet topic id in normal form
+     */
+    addTopic(topicId: string): void {
+        this.known.add(topicId);
+        this.server.maxConnections = this.known.size + 5;
+    }
+
+    /**
+     * Forgets a tablet topic ID: its client is disconnected, its reports may come again.
+     *
+     * @param topicId tablet topic id in normal form
+     */
+    removeTopic(topicId: string): void {
+        this.known.delete(topicId);
+        this.server.maxConnections = this.known.size + 5;
+        const owner = this.owner.get(topicId);
+        this.owner.delete(topicId);
+        this.availability.delete(topicId);
+        this.lastOnline.delete(topicId);
+        for (const key of [...this.reported]) {
+            if (key.endsWith(`:${topicId}`)) {
+                this.reported.delete(key);
+            }
+        }
+        owner?.close();
+    }
+
     /** Stops the broker and drops all clients. */
     async close(): Promise<void> {
         await new Promise<void>(resolve => this.aedes.close(() => resolve()));
