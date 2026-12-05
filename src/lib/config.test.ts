@@ -372,3 +372,19 @@ describe('i18n completeness', () => {
         }
     });
 });
+
+describe('admin base topic validator', () => {
+    const field = (
+        JSON.parse(readFileSync(join(ADMIN, 'jsonConfig.json'), 'utf8')) as {
+            items: { tabMqtt: { items: { mqttBaseTopic: { validator: string } } } };
+        }
+    ).items.tabMqtt.items.mqttBaseTopic;
+    const code = field.validator;
+    const admin = new Function('data', code.includes('return') ? code : `return ${code}`) as (d: unknown) => boolean;
+    for (const topic of ['freekiosk', 'a/b', '', '  ', '+', 'a#', '/a', 'a/', ' x ']) {
+        it(`agrees with validateSettings for "${topic}"`, () => {
+            const refused = validateSettings({ ...base, mqttBaseTopic: topic }).settings.mqttProblem?.key;
+            expect(admin({ mqttBaseTopic: topic }), topic).to.equal(refused !== 'problemMqttBaseTopic');
+        });
+    }
+});
