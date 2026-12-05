@@ -56,8 +56,12 @@
     "Screen on": "Ecrã ligado",
     "screenHelp": "Liga ou desliga o ecrã do tablet",
     "Reload page": "Recarregar página",
-    "reloadHelp": "Recarrega a página mostrada no FreeKiosk; o tablet não reinicia",
+    "reloadHelp": "Recarrega a página mostrada no FreeKiosk",
     "Android version": "Versão do Android",
     "IP address": "Endereço IP",
-    "Battery": "Bateria"
+    "Battery": "Bateria",
+    "Screensaver on": "Proteção de ecrã ligada",
+    "screensaverHelp": "Liga ou desliga a proteção de ecrã do FreeKiosk. O FreeKiosk não comunica esta definição; o interruptor mostra a última definição enviada",
+    "Brightness": "Brilho",
+    "Volume": "Volume"
 }

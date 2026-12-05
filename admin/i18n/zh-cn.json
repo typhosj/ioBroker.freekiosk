@@ -56,8 +56,12 @@
     "Screen on": "屏幕开启",
     "screenHelp": "打开或关闭平板电脑的屏幕",
     "Reload page": "重新加载页面",
-    "reloadHelp": "重新加载 FreeKiosk 中显示的页面；平板电脑本身不会重启",
+    "reloadHelp": "重新加载 FreeKiosk 中显示的页面",
     "Android version": "Android 版本",
     "IP address": "IP 地址",
-    "Battery": "电池"
+    "Battery": "电池",
+    "Screensaver on": "屏幕保护开启",
+    "screensaverHelp": "打开或关闭 FreeKiosk 的屏幕保护。FreeKiosk 不报告此设置，开关显示最后发送的设置",
+    "Brightness": "亮度",
+    "Volume": "音量"
 }

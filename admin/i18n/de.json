@@ -56,8 +56,12 @@
     "Screen on": "Bildschirm an",
     "screenHelp": "Schaltet das Display des Tablets ein oder aus",
     "Reload page": "Seite neu laden",
-    "reloadHelp": "Lädt die in FreeKiosk angezeigte Seite neu; das Tablet selbst startet nicht neu",
+    "reloadHelp": "Lädt die in FreeKiosk angezeigte Seite neu",
     "Android version": "Android-Version",
     "IP address": "IP-Adresse",
-    "Battery": "Akku"
+    "Battery": "Akku",
+    "Screensaver on": "Bildschirmschoner an",
+    "screensaverHelp": "Schaltet den Bildschirmschoner von FreeKiosk ein oder aus. FreeKiosk meldet diese Einstellung nicht; der Schalter zeigt die zuletzt gesendete",
+    "Brightness": "Helligkeit",
+    "Volume": "Lautstärke"
 }

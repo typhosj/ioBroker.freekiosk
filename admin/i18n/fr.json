@@ -56,8 +56,12 @@
     "Screen on": "Écran allumé",
     "screenHelp": "Allume ou éteint l'écran de la tablette",
     "Reload page": "Recharger la page",
-    "reloadHelp": "Recharge la page affichée dans FreeKiosk ; la tablette ne redémarre pas",
+    "reloadHelp": "Recharge la page affichée dans FreeKiosk",
     "Android version": "Version d'Android",
     "IP address": "Adresse IP",
-    "Battery": "Batterie"
+    "Battery": "Batterie",
+    "Screensaver on": "Économiseur d'écran activé",
+    "screensaverHelp": "Active ou désactive l'économiseur d'écran de FreeKiosk. FreeKiosk ne signale pas ce réglage ; l'interrupteur affiche le dernier réglage envoyé",
+    "Brightness": "Luminosité",
+    "Volume": "Volume"
 }

@@ -56,8 +56,12 @@
     "Screen on": "Screen on",
     "screenHelp": "Switches the tablet's display on or off",
     "Reload page": "Reload page",
-    "reloadHelp": "Reloads the page shown in FreeKiosk; the tablet itself does not restart",
+    "reloadHelp": "Reloads the page shown in FreeKiosk",
     "Android version": "Android version",
     "IP address": "IP address",
-    "Battery": "Battery"
+    "Battery": "Battery",
+    "Screensaver on": "Screensaver on",
+    "screensaverHelp": "Turns FreeKiosk's screensaver on or off. FreeKiosk does not report this setting; the switch shows the last setting sent",
+    "Brightness": "Brightness",
+    "Volume": "Volume"
 }

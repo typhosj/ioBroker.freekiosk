@@ -187,11 +187,20 @@ export function formSchema(withId: boolean, error?: ioBroker.Translated): JsonFo
     return { type: 'panel', items };
 }
 
+/** A slider sends at most one command per this time, with the last value */
+export const SLIDE_MS = 250;
+
 const NONE: DeviceRefreshResponse<string> = { refresh: 'none' };
 const DEVICES: DeviceRefreshResponse<string> = { refresh: 'devices' };
 
 /** Device Manager tab: add/edit forms, tablet cards and controls. All work happens in the adapter. */
 export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & TabletHost> {
+    /** Slider moves waiting to be sent, by tablet and state */
+    private readonly sliding = new Map<
+        string,
+        { value: ioBroker.StateValue; done: Promise<ioBroker.State | ErrorResponse> }
+    >();
+
     /**
      * No communication state: cards follow states through stateId bindings.
      *
@@ -258,6 +267,18 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
                     handler: (_id, _control, state: ControlState) => this.command(v.id, 'screen.on', state),
                     getStateHandler: () => this.current(v.id, 'screen.on'),
                 },
+                {
+                    id: 'screensaver',
+                    type: 'switch',
+                    label: ui('Screensaver on'),
+                    description: ui('screensaverHelp'),
+                    stateId: `${base}.screen.screensaver`,
+                    state: (await this.adapter.getStateAsync(`${v.id}.screen.screensaver`)) ?? undefined,
+                    handler: (_id, _control, state: ControlState) => this.command(v.id, 'screen.screensaver', state),
+                    getStateHandler: () => this.current(v.id, 'screen.screensaver'),
+                },
+                await this.slider(v.id, 'brightness', 'screen.brightness', ui('Brightness')),
+                await this.slider(v.id, 'volume', 'audio.volume', ui('Volume')),
                 { id: 'separator', type: 'divider', style: { margin: '8px 0' } },
                 {
                     id: 'reload',
@@ -333,6 +354,55 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
             items._error = { type: 'staticText', text: message(err), ...FULL };
         }
         return { id, schema: { type: 'panel', items } };
+    }
+
+    private async slider(
+        id: string,
+        controlId: string,
+        stateId: string,
+        label: ioBroker.Translated,
+    ): Promise<DeviceControl<string>> {
+        return {
+            id: controlId,
+            type: 'slider',
+            label,
+            min: 0,
+            max: 100,
+            step: 1,
+            unit: '%',
+            stateId: `${this.adapter.namespace}.${id}.${stateId}`,
+            state: (await this.adapter.getStateAsync(`${id}.${stateId}`)) ?? undefined,
+            handler: (_id, _control, state: ControlState) => this.slide(id, stateId, state),
+            getStateHandler: () => this.current(id, stateId),
+        };
+    }
+
+    /**
+     * Sends a slider value after SLIDE_MS; moves in the meantime only replace the value. dm-gui sends
+     * every step of a drag, which would queue dozens of commands on the tablet.
+     *
+     * @param id tablet ID
+     * @param stateId level state below the tablet
+     * @param value slider value, validated by the adapter
+     */
+    private slide(id: string, stateId: string, value: ioBroker.StateValue): Promise<ioBroker.State | ErrorResponse> {
+        const key = `${id}.${stateId}`;
+        const waiting = this.sliding.get(key);
+        if (waiting) {
+            waiting.value = value;
+            return waiting.done;
+        }
+        const entry = {
+            value,
+            done: new Promise<ioBroker.State | ErrorResponse>(resolve =>
+                setTimeout(() => {
+                    this.sliding.delete(key);
+                    resolve(this.command(id, stateId, entry.value));
+                }, SLIDE_MS),
+            ),
+        };
+        this.sliding.set(key, entry);
+        return entry.done;
     }
 
     private actionsOf(v: TabletView): DeviceAction<string>[] {

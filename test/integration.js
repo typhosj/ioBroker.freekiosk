@@ -860,7 +860,14 @@ tests.integration(path.join(__dirname, '..'), {
                 await deviceManagerReady(harness);
                 await waitFor(() => get('freekiosk.0.hall.info.online'), true, 15_000);
                 const [card] = await loadDevices(harness);
-                expect(card.controls.map(c => c.id)).to.deep.equal(['screen', 'separator', 'reload']);
+                expect(card.controls.map(c => c.id)).to.deep.equal([
+                    'screen',
+                    'screensaver',
+                    'brightness',
+                    'volume',
+                    'separator',
+                    'reload',
+                ]);
                 expect(card.hasDetails).to.equal(true);
                 expect(card.identifier).to.equal(`127.0.0.1:${rest.port}`);
 
@@ -872,6 +879,10 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(rest.requests).to.include('POST /api/screen/off');
                 expect(reply.result).to.include({ deviceId: 'hall', controlId: 'screen' });
                 expect(reply.result.state).to.include({ val: false, ack: true });
+
+                reply = await dm(harness, 'dm:deviceControl', { deviceId: 'hall', controlId: 'brightness', state: 30 });
+                expect(reply.result.state).to.include({ val: 30, ack: true });
+                expect(rest.requests.filter(r => r.startsWith('POST /api/brightness'))).to.have.length(1);
 
                 const details = await dm(harness, 'dm:deviceDetails', 'hall');
                 expect(details.schema.items.info_version.data).to.equal(restStatus.data.device.version);

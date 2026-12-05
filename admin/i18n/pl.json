@@ -56,8 +56,12 @@
     "Screen on": "Ekran włączony",
     "screenHelp": "Włącza lub wyłącza ekran tabletu",
     "Reload page": "Odśwież stronę",
-    "reloadHelp": "Odświeża stronę wyświetlaną w FreeKiosk; sam tablet nie jest restartowany",
+    "reloadHelp": "Odświeża stronę wyświetlaną w FreeKiosk",
     "Android version": "Wersja Androida",
     "IP address": "Adres IP",
-    "Battery": "Bateria"
+    "Battery": "Bateria",
+    "Screensaver on": "Wygaszacz ekranu włączony",
+    "screensaverHelp": "Włącza lub wyłącza wygaszacz ekranu FreeKiosk. FreeKiosk nie zgłasza tego ustawienia; przełącznik pokazuje ostatnio wysłane ustawienie",
+    "Brightness": "Jasność",
+    "Volume": "Głośność"
 }

@@ -19,6 +19,7 @@ import {
     ADD_RULE,
     EDIT_RULE,
     FreekioskDeviceManager,
+    SLIDE_MS,
     formSchema,
     nativeOf,
     type TabletHost,
@@ -437,11 +438,20 @@ describe('device manager: cards', () => {
         expect(out.map(c => c.enabled)).to.deep.equal([true, false]);
     });
 
-    it('has screen and reload with explanations while running, no controls when stopped', async () => {
+    it('has switches, sliders and reload while running, no controls when stopped', async () => {
         const { host, dm } = setup([restView(), { ...mqttView(), running: false }]);
         host.states['hall.screen.on'] = state(true);
+        host.states['hall.screen.screensaver'] = state(false);
+        host.states['hall.audio.volume'] = state(40);
         const [running, stopped] = await cards(dm);
-        expect(running.controls?.map(c => c.id)).to.deep.equal(['screen', 'separator', 'reload']);
+        expect(running.controls?.map(c => c.id)).to.deep.equal([
+            'screen',
+            'screensaver',
+            'brightness',
+            'volume',
+            'separator',
+            'reload',
+        ]);
         expect(running.controls?.[0]).to.deep.include({
             type: 'switch',
             label: I18n.getTranslatedObject('Screen on'),
@@ -449,8 +459,31 @@ describe('device manager: cards', () => {
             stateId: 'freekiosk.0.hall.screen.on',
             state: state(true),
         });
-        expect(running.controls?.[1]).to.include({ type: 'divider' });
+        expect(running.controls?.[1]).to.deep.include({
+            type: 'switch',
+            label: I18n.getTranslatedObject('Screensaver on'),
+            description: I18n.getTranslatedObject('screensaverHelp'),
+            stateId: 'freekiosk.0.hall.screen.screensaver',
+            state: state(false),
+        });
         expect(running.controls?.[2]).to.deep.include({
+            type: 'slider',
+            label: I18n.getTranslatedObject('Brightness'),
+            stateId: 'freekiosk.0.hall.screen.brightness',
+            state: undefined,
+            min: 0,
+            max: 100,
+            step: 1,
+            unit: '%',
+        });
+        expect(running.controls?.[3]).to.deep.include({
+            type: 'slider',
+            label: I18n.getTranslatedObject('Volume'),
+            stateId: 'freekiosk.0.hall.audio.volume',
+            state: state(40),
+        });
+        expect(running.controls?.[4]).to.include({ type: 'divider' });
+        expect(running.controls?.[5]).to.deep.include({
             type: 'button',
             label: I18n.getTranslatedObject('Reload page'),
             description: I18n.getTranslatedObject('reloadHelp'),
@@ -497,7 +530,14 @@ describe('device manager: cards', () => {
         expect(out.map(c => c.id)).to.deep.equal(['hall', 'kitchen']);
         expect(out[0].status).to.have.property('warning');
         expect(out[0].actions?.map(a => a.id)).to.include('delete');
-        expect(out[1].controls?.map(c => c.id)).to.deep.equal(['screen', 'separator', 'reload']);
+        expect(out[1].controls?.map(c => c.id)).to.deep.equal([
+            'screen',
+            'screensaver',
+            'brightness',
+            'volume',
+            'separator',
+            'reload',
+        ]);
         expect(host.warns).to.have.length(1);
     });
 
@@ -549,6 +589,65 @@ describe('device manager: controls', () => {
         expect(await c.handler?.('hall', 'screen', true, ctx)).to.deep.equal({
             error: { code: 1, message: "screen.on failed: a $& b $' c" },
         });
+    });
+
+    it('screensaver sends screen.screensaver', async () => {
+        const { host, dm } = setup();
+        const c = await control(dm, 'screensaver');
+        expect(await c.handler?.('hall', 'screensaver', true, ctx)).to.deep.equal(state(true));
+        expect(host.calls).to.deep.equal([{ method: 'sendTabletCommand', args: ['hall', 'screen.screensaver', true] }]);
+    });
+
+    it('a slider sends once after a drag, with the last value, and answers every move', async () => {
+        const { host, dm } = setup();
+        host.commandReply = state(70);
+        const c = await control(dm, 'brightness');
+        const started = Date.now();
+        const moves = [10, 0, 100, 70].map(v => Promise.resolve(c.handler?.('hall', 'brightness', v, ctx)));
+        expect(host.calls).to.deep.equal([]);
+        expect(await Promise.all(moves)).to.deep.equal([state(70), state(70), state(70), state(70)]);
+        expect(Date.now() - started).to.be.at.least(SLIDE_MS - 5);
+        expect(host.calls).to.deep.equal([{ method: 'sendTabletCommand', args: ['hall', 'screen.brightness', 70] }]);
+
+        // The next drag is a new command
+        await c.handler?.('hall', 'brightness', 0, ctx);
+        expect(host.calls.map(x => x.args[2])).to.deep.equal([70, 0]);
+    });
+
+    it('keeps sliders of different states and tablets apart', async () => {
+        const { host, dm } = setup([restView(), mqttView()]);
+        const [hall, kitchen] = await cards(dm);
+        const find = (card: DeviceInfo<string>, id: string): Control =>
+            card.controls?.find(x => x.id === id) as Control;
+        await Promise.all([
+            find(hall, 'brightness').handler?.('hall', 'brightness', 20, ctx),
+            find(hall, 'volume').handler?.('hall', 'volume', 30, ctx),
+            find(kitchen, 'volume').handler?.('kitchen', 'volume', 40, ctx),
+        ]);
+        expect(host.calls.map(x => x.args)).to.have.deep.members([
+            ['hall', 'screen.brightness', 20],
+            ['hall', 'audio.volume', 30],
+            ['kitchen', 'audio.volume', 40],
+        ]);
+    });
+
+    it('passes an invalid slider value to the adapter and returns its refusal to every move', async () => {
+        const { host, dm } = setup();
+        host.commandReply = problem('problemCommandInvalid', 'audio.volume', 'out of range');
+        const c = await control(dm, 'volume');
+        const answers = await Promise.all([50, 101].map(v => Promise.resolve(c.handler?.('hall', 'volume', v, ctx))));
+        expect(host.calls).to.deep.equal([{ method: 'sendTabletCommand', args: ['hall', 'audio.volume', 101] }]);
+        for (const a of answers) {
+            expect(a).to.deep.equal({ error: { code: 1, message: 'audio.volume: out of range; nothing sent' } });
+        }
+    });
+
+    it('a slider whose command throws still answers', async () => {
+        const { host, dm } = setup();
+        host.commandReply = new Error('boom');
+        const c = await control(dm, 'volume');
+        expect(await c.handler?.('hall', 'volume', 5, ctx)).to.have.nested.property('error.code', 1);
+        expect(host.warns).to.have.length(1);
     });
 
     it('reload sends commands.reload', async () => {

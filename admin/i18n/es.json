@@ -56,8 +56,12 @@
     "Screen on": "Pantalla encendida",
     "screenHelp": "Enciende o apaga la pantalla de la tableta",
     "Reload page": "Recargar página",
-    "reloadHelp": "Recarga la página mostrada en FreeKiosk; la tableta no se reinicia",
+    "reloadHelp": "Recarga la página mostrada en FreeKiosk",
     "Android version": "Versión de Android",
     "IP address": "Dirección IP",
-    "Battery": "Batería"
+    "Battery": "Batería",
+    "Screensaver on": "Salvapantallas activado",
+    "screensaverHelp": "Activa o desactiva el salvapantallas de FreeKiosk. FreeKiosk no informa de este ajuste; el interruptor muestra el último ajuste enviado",
+    "Brightness": "Brillo",
+    "Volume": "Volumen"
 }

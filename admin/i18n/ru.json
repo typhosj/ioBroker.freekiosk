@@ -56,8 +56,12 @@
     "Screen on": "Экран включён",
     "screenHelp": "Включает или выключает экран планшета",
     "Reload page": "Обновить страницу",
-    "reloadHelp": "Обновляет страницу в FreeKiosk; сам планшет не перезагружается",
+    "reloadHelp": "Обновляет страницу в FreeKiosk",
     "Android version": "Версия Android",
     "IP address": "IP-адрес",
-    "Battery": "Батарея"
+    "Battery": "Батарея",
+    "Screensaver on": "Заставка включена",
+    "screensaverHelp": "Включает или выключает заставку FreeKiosk. FreeKiosk не сообщает эту настройку; переключатель показывает последнюю отправленную",
+    "Brightness": "Яркость",
+    "Volume": "Громкость"
 }
