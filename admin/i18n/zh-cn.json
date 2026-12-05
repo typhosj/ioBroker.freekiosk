@@ -30,6 +30,8 @@
     "problemLimit": "最多支持 %s 台平板",
     "problemIdExists": "对象 \"%s\" 已存在；请选择其他对象 ID",
     "problemNotFound": "平板 \"%s\" 已不存在",
+    "problemStopping": "实例正在停止；未做任何更改",
+    "problemDeleteFailed": "未删除：%s。平板保持原样。",
     "problemStartFailed": "启动失败：%s",
     "problemBroker": "MQTT 代理未运行：%s",
     "problemKeptCustom": "未删除：这些状态有自定义设置（如历史记录）：%s。请先移除自定义设置。",

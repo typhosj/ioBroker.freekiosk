@@ -30,6 +30,8 @@
     "problemLimit": "Er zijn maximaal %s tablets mogelijk",
     "problemIdExists": "Er bestaat al een object \"%s\"; kies een andere object-ID",
     "problemNotFound": "Tablet \"%s\" bestaat niet meer",
+    "problemStopping": "De instantie stopt; er is niets gewijzigd",
+    "problemDeleteFailed": "Niet verwijderd: %s. De tablet blijft zoals hij was.",
     "problemStartFailed": "Starten mislukt: %s",
     "problemBroker": "MQTT-broker draait niet: %s",
     "problemKeptCustom": "Niet verwijderd: deze statussen hebben aangepaste instellingen zoals geschiedenis: %s. Verwijder eerst de aangepaste instellingen.",

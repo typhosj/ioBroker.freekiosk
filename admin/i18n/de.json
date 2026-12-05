@@ -30,6 +30,8 @@
     "problemLimit": "Es sind höchstens %s Tablets möglich",
     "problemIdExists": "Ein Objekt \"%s\" existiert bereits; andere Objekt-ID wählen",
     "problemNotFound": "Das Tablet \"%s\" existiert nicht mehr",
+    "problemStopping": "Die Instanz wird beendet; nichts wurde geändert",
+    "problemDeleteFailed": "Nicht gelöscht: %s. Das Tablet bleibt, wie es war.",
     "problemStartFailed": "Start fehlgeschlagen: %s",
     "problemBroker": "MQTT-Broker läuft nicht: %s",
     "problemKeptCustom": "Nicht gelöscht: Diese Datenpunkte haben benutzerdefinierte Einstellungen wie Historie: %s. Zuerst die benutzerdefinierten Einstellungen entfernen.",

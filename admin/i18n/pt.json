@@ -30,6 +30,8 @@
     "problemLimit": "São possíveis no máximo %s tablets",
     "problemIdExists": "Já existe um objeto \"%s\"; escolha outro ID de objeto",
     "problemNotFound": "O tablet \"%s\" já não existe",
+    "problemStopping": "A instância está a parar; nada foi alterado",
+    "problemDeleteFailed": "Não eliminado: %s. O tablet fica como estava.",
     "problemStartFailed": "Falha ao iniciar: %s",
     "problemBroker": "O broker MQTT não está em execução: %s",
     "problemKeptCustom": "Não eliminado: estes estados têm definições personalizadas, como histórico: %s. Remova primeiro as definições personalizadas.",

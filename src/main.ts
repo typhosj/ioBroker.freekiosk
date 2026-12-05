@@ -160,7 +160,7 @@ class Freekiosk extends utils.Adapter implements TabletHost {
         this.on('stateChange', (id, state) => {
             this.onStateChange(id, state).catch(err => this.log.error(`Command ${id} failed: ${describeError(err)}`));
         });
-        await this.enqueue(() => this.startAll());
+        await this.enqueue(() => this.startAll(), undefined);
     }
 
     /**
@@ -190,14 +190,53 @@ class Freekiosk extends utils.Adapter implements TabletHost {
     }
 
     /**
-     * Runs one action after the other, so two quick clicks cannot interleave.
+     * Runs one action after the other, so two quick clicks cannot interleave. A job still waiting when
+     * the adapter stops does not run: it would write objects after the unload.
      *
      * @param job the action
+     * @param stopped the answer of a job that did not run
      */
-    private enqueue<T>(job: () => Promise<T>): Promise<T> {
-        const run = this.queue.then(job);
+    private enqueue<T>(job: () => Promise<T>, stopped: T): Promise<T> {
+        const run = this.queue.then(() => (this.stopping ? stopped : job()));
         this.queue = run.catch(() => undefined);
         return run;
+    }
+
+    /**
+     * Queues a device manager action.
+     *
+     * @param job the action; resolves with why it was refused
+     */
+    private action(job: () => Promise<Problem | undefined>): Promise<Problem | undefined> {
+        return this.enqueue(job, problem('problemStopping'));
+    }
+
+    /**
+     * The stored tablet and every other one, or why there is none.
+     *
+     * @param id object ID segment
+     */
+    private async loadStored(id: string): Promise<{ stored: TabletEntry; others: TabletEntry[] } | Problem> {
+        const entries = await this.loadEntries();
+        const stored = entries.find(e => e.id === id);
+        return stored ? { stored, others: entries.filter(e => e !== stored) } : problem('problemNotFound', id);
+    }
+
+    /**
+     * After a failed write: starts the stored configuration again if it ran, or puts back the problem
+     * of one the start refused.
+     *
+     * @param stored the tablet as stored before
+     * @param wasRunning whether it ran
+     * @param previousProblem its problem before
+     */
+    private async restore(stored: TabletEntry, wasRunning: boolean, previousProblem?: Problem): Promise<void> {
+        if (wasRunning) {
+            await this.startEntry(stored);
+        } else if (previousProblem) {
+            this.problems.set(stored.id, previousProblem);
+            await this.updateConnection();
+        }
     }
 
     /** Every device object directly below the namespace; a broken one becomes an entry without native. */
@@ -612,6 +651,10 @@ class Freekiosk extends utils.Adapter implements TabletHost {
         stateId: string,
         value: ioBroker.StateValue,
     ): Promise<ioBroker.State | Problem> {
+        // A slider command of the device manager can fire while the adapter stops.
+        if (this.inactive(tablet)) {
+            return problem('problemNotRunning');
+        }
         const device = tablet.config;
         const id = `${device.id}.${stateId}`;
         const built = buildCommand(stateId, value);
@@ -656,7 +699,8 @@ class Freekiosk extends utils.Adapter implements TabletHost {
             this.log.debug(`${device.name}: ${stateId} sent`);
             return await this.stateOf(id);
         } catch (err) {
-            return commandProblem(stateId, err);
+            // Stopping the tablet aborts its request; the reason is the stop, not the abort.
+            return this.inactive(tablet) ? problem('problemNotRunning') : commandProblem(stateId, err);
         }
     }
 
@@ -749,13 +793,13 @@ class Freekiosk extends utils.Adapter implements TabletHost {
      *
      * @param id object ID segment
      * @param name display name as entered
-     * @param native form data: transport, host, port, topic ID
+     * @param form form data: transport, host, port, topic ID
      * @returns why it was refused
      */
-    public addTablet(id: string, name: string, native: Record<string, unknown>): Promise<Problem | undefined> {
-        return this.enqueue(async () => {
+    public addTablet(id: string, name: string, form: Record<string, unknown>): Promise<Problem | undefined> {
+        return this.action(async () => {
             const entries = await this.loadEntries();
-            const candidate = { id, name: cleanName(name, id, this.language), native: formNative(id, native, true) };
+            const candidate = { id, name: cleanName(name, id, this.language), native: formNative(id, form, true) };
             const refused = checkAction(candidate, entries, this.settings.mqttProblem);
             if (refused) {
                 return refused;
@@ -779,27 +823,23 @@ class Freekiosk extends utils.Adapter implements TabletHost {
      *
      * @param id object ID segment
      * @param name display name as entered
-     * @param native form data: transport, host, port, topic ID
+     * @param form form data: transport, host, port, topic ID
      * @returns why it was refused or failed
      */
-    public editTablet(id: string, name: string, native: Record<string, unknown>): Promise<Problem | undefined> {
-        return this.enqueue(async () => {
-            const entries = await this.loadEntries();
-            const stored = entries.find(e => e.id === id);
-            if (!stored) {
-                return problem('problemNotFound', id);
+    public editTablet(id: string, name: string, form: Record<string, unknown>): Promise<Problem | undefined> {
+        return this.action(async () => {
+            const found = await this.loadStored(id);
+            if ('key' in found) {
+                return found;
             }
+            const { stored, others } = found;
             const enabled = isEnabled(stored.native);
             const candidate = {
                 id,
                 name: cleanName(name, id, this.language),
-                native: formNative(id, native, enabled, isObject(stored.native) ? stored.native.port : undefined),
+                native: formNative(id, form, enabled, isObject(stored.native) ? stored.native.port : undefined),
             };
-            const refused = checkAction(
-                candidate,
-                entries.filter(e => e !== stored),
-                this.settings.mqttProblem,
-            );
+            const refused = checkAction(candidate, others, this.settings.mqttProblem);
             if (refused) {
                 return refused;
             }
@@ -810,12 +850,7 @@ class Freekiosk extends utils.Adapter implements TabletHost {
             try {
                 await this.extendObjectAsync(id, { common: { name: candidate.name }, native: candidate.native });
             } catch (err) {
-                if (wasRunning) {
-                    await this.startEntry(stored);
-                } else if (previousProblem) {
-                    this.problems.set(id, previousProblem);
-                    await this.updateConnection();
-                }
+                await this.restore(stored, wasRunning, previousProblem);
                 return problem('problemStartFailed', describeError(err));
             }
             if (enabled) {
@@ -833,12 +868,12 @@ class Freekiosk extends utils.Adapter implements TabletHost {
      * @returns why enabling was refused
      */
     public setTabletEnabled(id: string, enabled: boolean): Promise<Problem | undefined> {
-        return this.enqueue(async () => {
-            const entries = await this.loadEntries();
-            const stored = entries.find(e => e.id === id);
-            if (!stored) {
-                return problem('problemNotFound', id);
+        return this.action(async () => {
+            const found = await this.loadStored(id);
+            if ('key' in found) {
+                return found;
             }
+            const { stored, others } = found;
             if (!enabled) {
                 await this.extendObjectAsync(id, { native: { enabled: false } });
                 this.enabledIds.delete(id);
@@ -849,11 +884,7 @@ class Freekiosk extends utils.Adapter implements TabletHost {
                 ...stored,
                 native: { ...(isObject(stored.native) ? stored.native : {}), enabled: true },
             };
-            const refused = checkAction(
-                candidate,
-                entries.filter(e => e !== stored),
-                this.settings.mqttProblem,
-            );
+            const refused = checkAction(candidate, others, this.settings.mqttProblem);
             if (refused) {
                 return refused;
             }
@@ -871,10 +902,11 @@ class Freekiosk extends utils.Adapter implements TabletHost {
      * @returns why nothing was deleted
      */
     public deleteTablet(id: string): Promise<Problem | undefined> {
-        return this.enqueue(async () => {
+        return this.action(async () => {
             // Only a tablet: "info", "" or "hall.battery" would delete other objects of the instance.
-            if (!(await this.loadEntries()).some(e => e.id === id)) {
-                return problem('problemNotFound', id);
+            const found = await this.loadStored(id);
+            if ('key' in found) {
+                return found;
             }
             const prefix = `${this.namespace}.${id}.`;
             const states = await this.getObjectViewAsync('system', 'state', {
@@ -889,14 +921,30 @@ class Freekiosk extends utils.Adapter implements TabletHost {
             if (custom.length) {
                 return problem('problemKeptCustom', custom.join(', '));
             }
+            const wasRunning = this.tablets.has(id);
+            const previousProblem = this.problems.get(id);
             await this.stopTablet(id);
+            let failed: string | undefined;
+            try {
+                await this.delObjectAsync(id, { recursive: true });
+                // js-controller skips an object marked common.dontDelete without an error.
+                if (await this.getObjectAsync(id)) {
+                    failed = 'the device object is protected by common.dontDelete';
+                }
+            } catch (err) {
+                failed = describeError(err);
+            }
+            if (failed !== undefined) {
+                // The tablet is still there: it runs on as stored, its objects are created again.
+                await this.restore(found.stored, wasRunning, previousProblem);
+                return problem('problemDeleteFailed', failed);
+            }
             this.enabledIds.delete(id);
-            await this.delObjectAsync(id, { recursive: true });
+            await this.updateConnection();
             // A device object with another ID (created by a script) has no image folder of ours.
             if (ID_RE.test(id) && (await this.imageFolders()).some(entry => entry.isDir && entry.file === id)) {
                 await this.delFileAsync(this.namespace, id);
             }
-            await this.updateConnection();
             return undefined;
         });
     }

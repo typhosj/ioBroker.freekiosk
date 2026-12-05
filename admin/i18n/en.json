@@ -30,6 +30,8 @@
     "problemLimit": "At most %s tablets are possible",
     "problemIdExists": "An object \"%s\" already exists; choose another object ID",
     "problemNotFound": "Tablet \"%s\" no longer exists",
+    "problemStopping": "The instance is stopping; nothing changed",
+    "problemDeleteFailed": "Not deleted: %s. The tablet stays as it was.",
     "problemStartFailed": "Start failed: %s",
     "problemBroker": "MQTT broker not running: %s",
     "problemKeptCustom": "Not deleted: these states have custom settings such as history: %s. Remove the custom settings first.",

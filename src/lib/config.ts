@@ -105,6 +105,8 @@ export const PROBLEM_KEYS = [
     'problemLimit',
     'problemIdExists',
     'problemNotFound',
+    'problemStopping',
+    'problemDeleteFailed',
     'problemStartFailed',
     'problemBroker',
     'problemKeptCustom',

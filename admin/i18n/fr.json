@@ -30,6 +30,8 @@
     "problemLimit": "%s tablettes au maximum sont possibles",
     "problemIdExists": "Un objet \"%s\" existe déjà ; choisissez un autre ID d'objet",
     "problemNotFound": "La tablette \"%s\" n'existe plus",
+    "problemStopping": "L'instance s'arrête ; rien n'a été modifié",
+    "problemDeleteFailed": "Non supprimé : %s. La tablette reste telle quelle.",
     "problemStartFailed": "Échec du démarrage : %s",
     "problemBroker": "Le broker MQTT ne fonctionne pas : %s",
     "problemKeptCustom": "Non supprimé : ces états ont des paramètres personnalisés, comme l'historique : %s. Supprimez d'abord les paramètres personnalisés.",

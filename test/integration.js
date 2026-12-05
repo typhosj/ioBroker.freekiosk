@@ -238,10 +238,11 @@ async function configure(harness, native) {
  * @param options test behaviour
  * @param options.statusDelayMs delay of the status answer
  * @param options.holdScreenshots keep screenshot downloads open until release() is called
+ * @param options.holdCommands keep command requests (POST) open until release() is called
  * @returns the server, its port, the received requests (`METHOD url`), the aborted ones, the number of
  *     unanswered ones and release(), which answers the held screenshots that are still open
  */
-async function restServer({ statusDelayMs = 0, holdScreenshots = false } = {}) {
+async function restServer({ statusDelayMs = 0, holdScreenshots = false, holdCommands = false } = {}) {
     const requests = [];
     const aborted = [];
     const held = [];
@@ -258,6 +259,12 @@ async function restServer({ statusDelayMs = 0, holdScreenshots = false } = {}) {
             } else {
                 send();
             }
+        } else if (holdCommands && req.method === 'POST') {
+            held.push(
+                () =>
+                    !res.destroyed &&
+                    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"success":true,"data":{}}'),
+            );
         } else {
             const body = JSON.stringify(req.url === '/api/status' ? restStatus : { success: true, data: {} });
             timer = setTimeout(
@@ -1164,6 +1171,89 @@ tests.integration(path.join(__dirname, '..'), {
                 const states = await call(harness.states.getKeys.bind(harness.states), 'freekiosk.0.cam2.*');
                 expect(states).to.deep.equal([]);
                 expect(await harness.objects.fileExists('freekiosk.0', 'cam2/screenshot.png')).to.equal(false);
+            });
+        });
+
+        suite('runtime: a command while its tablet stops', getHarness => {
+            let rest;
+            before(async () => (rest = await restServer({ holdCommands: true })));
+            after(() => rest.close());
+
+            it('answers that the tablet no longer runs and acknowledges nothing', async function () {
+                this.timeout(60_000);
+                const harness = getHarness();
+                const get = async id => (await getState(harness, id))?.val;
+                await configure(harness, {});
+                await createDevice(harness, 'hall', 'Hall', restNative(rest.port));
+                await harness.enableSendTo();
+                await harness.startAdapterAndWait();
+                await deviceManagerReady(harness);
+                await waitFor(() => get('freekiosk.0.hall.screen.on'), restStatus.data.screen.on, 15_000);
+                await loadDevices(harness);
+
+                // The request stays open until the tablet is disabled, which aborts it.
+                const control = dm(harness, 'dm:deviceControl', {
+                    deviceId: 'hall',
+                    controlId: 'screen',
+                    state: false,
+                });
+                await waitFor(async () => rest.requests.includes('POST /api/screen/off'), true, 10_000);
+                const reply = await dm(harness, 'dm:deviceAction', { deviceId: 'hall', actionId: 'enable/disable' });
+                expect(reply.result).to.deep.equal({ refresh: 'devices' });
+                expect((await control).result.error.message).to.equal('Tablet is not running');
+                await waitFor(async () => rest.aborted.includes('POST /api/screen/off'), true, 5_000);
+                expect(await get('freekiosk.0.hall.screen.on')).to.equal(restStatus.data.screen.on);
+                expect(harness.hasLog('screen.on failed')).to.equal(false);
+            });
+        });
+
+        suite('runtime: a delete that js-controller skips', getHarness => {
+            let rest;
+            before(async () => (rest = await restServer()));
+            after(() => rest.close());
+
+            it('keeps the tablet running and says why', async function () {
+                this.timeout(60_000);
+                const harness = getHarness();
+                const get = async id => (await getState(harness, id))?.val;
+                await configure(harness, {});
+                // js-controller deletes the children and skips the protected device object without an error.
+                await call(harness.objects.setObject.bind(harness.objects), 'freekiosk.0.hall', {
+                    type: 'device',
+                    common: { name: 'Hall', dontDelete: true },
+                    native: restNative(rest.port),
+                });
+                try {
+                    await harness.enableSendTo();
+                    await harness.startAdapterAndWait();
+                    await deviceManagerReady(harness);
+                    await waitFor(() => get('freekiosk.0.info.connection'), true, 15_000);
+                    await loadDevices(harness);
+
+                    let reply = await dm(harness, 'dm:deviceAction', { deviceId: 'hall', actionId: 'delete' });
+                    expect(reply.type).to.equal('message');
+                    expect(reply.message.en).to.equal(
+                        'Not deleted: the device object is protected by common.dontDelete. The tablet stays as it was.',
+                    );
+                    reply = await answer(harness, reply, undefined);
+                    expect(reply.result).to.deep.equal({ refresh: 'none' });
+
+                    // Running again with its objects created anew, and still counted by info.connection.
+                    await waitFor(() => get('freekiosk.0.hall.info.online'), true, 15_000);
+                    await waitFor(() => get('freekiosk.0.info.connection'), true, 5_000);
+                    const [card] = await loadDevices(harness);
+                    expect(card.id).to.equal('hall');
+                    expect(card.status).not.to.have.property('warning');
+                } finally {
+                    // The protected object survives the reset between test runs and would show up as an extra
+                    // tablet in the other suites; unprotect and delete it.
+                    await call(harness.objects.setObject.bind(harness.objects), 'freekiosk.0.hall', {
+                        type: 'device',
+                        common: { name: 'Hall' },
+                        native: {},
+                    });
+                    await call(harness.objects.delObject.bind(harness.objects), 'freekiosk.0.hall');
+                }
             });
         });
     },

@@ -30,6 +30,8 @@
     "problemLimit": "Sono possibili al massimo %s tablet",
     "problemIdExists": "Esiste già un oggetto \"%s\"; scegli un altro ID oggetto",
     "problemNotFound": "Il tablet \"%s\" non esiste più",
+    "problemStopping": "L'istanza si sta arrestando; non è stato modificato nulla",
+    "problemDeleteFailed": "Non eliminato: %s. Il tablet resta com'era.",
     "problemStartFailed": "Avvio non riuscito: %s",
     "problemBroker": "Il broker MQTT non è in esecuzione: %s",
     "problemKeptCustom": "Non eliminato: questi stati hanno impostazioni personalizzate come la cronologia: %s. Rimuovi prima le impostazioni personalizzate.",
