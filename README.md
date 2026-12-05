@@ -56,7 +56,7 @@ The fields of a tablet:
 * **Host and port** (REST only): a hostname or IP address without `http://`, path or IPv6 zone (`%wlan0`); the port defaults to 8080.
 * **Topic ID** (MQTT only): FreeKiosk's device name from its MQTT settings, at most 64 characters; empty uses the object ID. FreeKiosk sends the name unchanged (for example the model name `KFTRPWI`); the adapter compares it in lowercase with every character other than `a-z`, `0-9`, `_` and `-` as `_`, so `KFTRPWI` and `kftrpwi`, or `Wall Display` and `wall_display`, are the same tablet. Topic IDs must be unique in that form.
 
-An MQTT tablet cannot be added, edited to MQTT or enabled while the MQTT tab is incomplete (port, base topic, user or password); the message tells you to fill in the MQTT tab first.
+While the MQTT tab is incomplete (port, base topic, user or password), an MQTT tablet cannot be added or enabled, and an enabled tablet cannot be switched to MQTT; the message tells you to fill in the MQTT tab first. A disabled tablet can be switched to MQTT and enabled once the MQTT tab is complete.
 
 ### Updating from 0.1.x
 
