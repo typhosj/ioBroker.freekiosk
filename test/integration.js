@@ -72,33 +72,99 @@ async function createTablet(harness, id, custom) {
     });
 }
 
+/**
+ * Creates a tablet as the device manager stores it.
+ *
+ * @param harness integration test harness
+ * @param id object ID of the tablet
+ * @param name display name
+ * @param native settings of the tablet
+ */
+function createDevice(harness, id, name, native) {
+    return call(harness.objects.setObject.bind(harness.objects), `freekiosk.0.${id}`, {
+        type: 'device',
+        common: { name },
+        native,
+    });
+}
+
 tests.integration(path.join(__dirname, '..'), {
     defineAdditionalTests({ suite }) {
-        suite('deletes tablets removed from the device table', getHarness => {
-            it('deletes a removed tablet, keeps a disabled one and one with history, no image stored', async function () {
-                this.timeout(60_000);
+        suite('migrates the device table', getHarness => {
+            it('turns the rows into device objects once and keeps the encrypted settings', async function () {
+                this.timeout(90_000);
                 const harness = getHarness();
-                // No image stored yet: the instance's file folder does not exist.
-                fs.rmSync(path.join(harness.testDir, 'iobroker-data', 'files', 'freekiosk.0'), {
-                    recursive: true,
-                    force: true,
-                });
+                const rest = { enabled: true, transport: 'rest', host: '127.0.0.1', port: 8080, topicId: '' };
                 await harness.changeAdapterConfig('freekiosk', {
-                    native: {
-                        devices: [
-                            { enabled: false, name: 'Garage', id: 'garage', transport: 'rest', host: 'x', port: 1 },
-                        ],
-                    },
+                    native: { mqttPort: await freePort(), mqttUser: 'iob', mqttPassword: 'secret' },
                 });
-                await createTablet(harness, 'attic');
-                await createTablet(harness, 'garage');
+                // Written directly: changeAdapterConfig turns an array into an object when the instance
+                // has no devices key yet.
+                const instance = () => getObject(harness, 'system.adapter.freekiosk.0');
+                const config = await instance();
+                config.native.devices = [
+                    { ...rest, name: 'Hall', id: 'hall' },
+                    { ...rest, enabled: false, name: 'Garage', id: 'garage', host: 'garage.lan' },
+                    { ...rest, name: 'Bad', id: 'Bad.ID' },
+                    { ...rest, name: 'Hall again', id: 'HALL', host: 'other.lan' },
+                    {
+                        enabled: true,
+                        name: 'Kitchen',
+                        id: 'kitchen',
+                        transport: 'mqtt',
+                        host: '',
+                        port: 8080,
+                        topicId: 'Kitchen Wall',
+                    },
+                ];
+                await call(harness.objects.setObject.bind(harness.objects), 'system.adapter.freekiosk.0', config);
+                // Kept by 0.1.x because of its history settings, with the empty native 0.1.x wrote.
                 await createTablet(harness, 'cellar', { 'history.0': { enabled: true } });
+                const password = config.native.mqttPassword;
+                expect(password).to.be.a('string').and.not.equal('').and.not.equal('secret');
+
                 await harness.startAdapterAndWait();
-                await waitFor(async () => !!(await getObject(harness, 'freekiosk.0.attic')), false, 15_000);
-                expect(await getObject(harness, 'freekiosk.0.attic.info.online')).to.equal(null);
-                expect(await getObject(harness, 'freekiosk.0.garage.info.online')).to.be.an('object');
+                await waitFor(async () => (await instance()).native.devices, null, 15_000);
+                const hall = await getObject(harness, 'freekiosk.0.hall');
+                expect(hall?.type).to.equal('device');
+                expect(hall?.common.name).to.equal('Hall');
+                expect(hall?.native).to.deep.equal({
+                    enabled: true,
+                    transport: 'rest',
+                    host: '127.0.0.1',
+                    port: 8080,
+                    topicId: 'hall',
+                });
+                expect((await getObject(harness, 'freekiosk.0.garage'))?.native.enabled).to.equal(false);
+                expect((await getObject(harness, 'freekiosk.0.kitchen'))?.native.topicId).to.equal('kitchen_wall');
+                expect(await getObject(harness, 'freekiosk.0.Bad.ID')).to.equal(null);
+                expect(await getObject(harness, 'freekiosk.0.HALL')).to.equal(null);
+                expect((await getObject(harness, 'freekiosk.0.cellar'))?.native).to.deep.equal({});
+                // Only the table was written: the encrypted password is the same string as before.
+                expect((await instance()).native.mqttPassword).to.equal(password);
+                // The migration run starts no tablet; js-controller restarts the instance.
+                expect(await getObject(harness, 'freekiosk.0.hall.info.transport')).to.equal(null);
+
+                // The harness has no js-controller host that restarts the instance. It refuses a second
+                // start once the adapter stopped, and the adapter refuses to start while its alive state
+                // is still true, which the host resets on exit; both are reset here.
+                await harness.stopAdapter();
+                harness._adapterExit = undefined;
+                await call(harness.states.setState.bind(harness.states), 'system.adapter.freekiosk.0.alive', {
+                    val: false,
+                    ack: true,
+                });
+                await harness.startAdapterAndWait();
+                await waitFor(
+                    async () => !!(await getObject(harness, 'freekiosk.0.hall.info.transport')),
+                    true,
+                    15_000,
+                );
+                expect((await instance()).native.devices).to.equal(null);
+                // A tablet with a broken native neither breaks the start nor gets deleted.
                 const kept = await getObject(harness, 'freekiosk.0.cellar.info.online');
                 expect(kept?.common.custom).to.deep.equal({ 'history.0': { enabled: true } });
+                expect(await getObject(harness, 'freekiosk.0.cellar.info.transport')).to.equal(null);
             });
         });
 
@@ -156,26 +222,9 @@ tests.integration(path.join(__dirname, '..'), {
                         mqttPassword: 'secret',
                         restInterval: 5,
                         restApiKey: 'k3y',
-                        devices: [
-                            {
-                                enabled: true,
-                                name: 'Hall',
-                                id: 'hall',
-                                transport: 'rest',
-                                host: '127.0.0.1',
-                                port: server.address().port,
-                                topicId: '',
-                            },
-                            {
-                                enabled: true,
-                                name: 'Kitchen',
-                                id: 'kitchen',
-                                transport: 'mqtt',
-                                host: '',
-                                port: 8080,
-                                topicId: 'kitchen',
-                            },
-                        ],
+                        // As after the migration. A test directory reused from 0.1.x keeps devices: [] in
+                        // the adapter object, and every new instance would migrate that empty table first.
+                        devices: null,
                     },
                 });
                 // Differs-from-plain only shows that something was encrypted; the real proof of correct
@@ -186,6 +235,21 @@ tests.integration(path.join(__dirname, '..'), {
                 );
                 expect(stored.native.mqttPassword).to.be.a('string').and.not.equal('').and.not.equal('secret');
                 expect(stored.native.restApiKey).to.be.a('string').and.not.equal('').and.not.equal('k3y');
+                const hallNative = {
+                    enabled: true,
+                    transport: 'rest',
+                    host: '127.0.0.1',
+                    port: server.address().port,
+                    topicId: 'hall',
+                };
+                await createDevice(harness, 'hall', 'Hall', hallNative);
+                await createDevice(harness, 'kitchen', 'Kitchen', {
+                    enabled: true,
+                    transport: 'mqtt',
+                    host: '',
+                    port: 8080,
+                    topicId: 'kitchen',
+                });
                 // Leftovers of an earlier version: an MQTT-only state of a tablet now on REST, and a state
                 // with outdated metadata.
                 const setObject = (id, obj) => call(harness.objects.setObject.bind(harness.objects), id, obj);
@@ -203,9 +267,6 @@ tests.integration(path.join(__dirname, '..'), {
                     ...stale,
                     common: { ...stale.common, type: 'number' },
                 });
-                // A tablet whose row was deleted, with a stored image: objects and image go.
-                await createTablet(harness, 'attic');
-                await call(harness.objects.writeFile.bind(harness.objects), 'freekiosk.0', 'attic/screenshot.png', PNG);
                 await harness.startAdapterAndWait();
                 const get = async id => (await call(harness.states.getState.bind(harness.states), id))?.val;
                 const ackOf = async id => (await call(harness.states.getState.bind(harness.states), id))?.ack;
@@ -218,6 +279,10 @@ tests.integration(path.join(__dirname, '..'), {
                     'freekiosk.0.hall.battery.level',
                 );
                 expect(level.common).to.include({ role: 'value.battery', unit: '%', name: 'Battery level' });
+                // The start leaves name and settings of the device object as stored.
+                const hall = await getObject(harness, 'freekiosk.0.hall');
+                expect(hall?.common.name).to.equal('Hall');
+                expect(hall?.native).to.deep.equal(hallNative);
 
                 // REST screenshot: downloaded, stored as PNG, path and time set, button acknowledged.
                 await set('freekiosk.0.hall.commands.screenshot', true);
@@ -311,10 +376,6 @@ tests.integration(path.join(__dirname, '..'), {
                 await set('freekiosk.0.kitchen.screen.on', true);
                 await delay(1000);
                 expect(await ackOf('freekiosk.0.kitchen.screen.on')).to.equal(false);
-
-                expect(await getObject(harness, 'freekiosk.0.attic')).to.equal(null);
-                const atticFiles = await call(harness.objects.readDir.bind(harness.objects), 'freekiosk.0', '');
-                expect(atticFiles.map(entry => entry.file)).not.to.include('attic');
 
                 const list = await call(harness.objects.getObjectList.bind(harness.objects), {
                     startkey: 'freekiosk.0.',

@@ -104,8 +104,7 @@
         "mqttUser": "",
         "mqttPassword": "",
         "restInterval": 30,
-        "restApiKey": "",
-        "devices": []
+        "restApiKey": ""
     },
     "objects": [],
     "instanceObjects": [

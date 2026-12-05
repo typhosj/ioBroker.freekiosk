@@ -1,7 +1,27 @@
 import * as utils from '@iobroker/adapter-core';
+import * as I18n from '@iobroker/adapter-core/i18n';
+import * as path from 'node:path';
 import { Broker } from './lib/broker';
 import { buildCommand, type ImageKind } from './lib/commands';
-import { removedTablets, validateConfig, type DeviceConfig, type InstanceConfig, type RestDevice } from './lib/config';
+import {
+    checkAction,
+    cleanName,
+    english,
+    isEnabled,
+    migrationRows,
+    normalizeTopicId,
+    problem,
+    validateDevice,
+    validateSettings,
+    validateTablets,
+    type DeviceConfig,
+    type InstanceSettings,
+    type MigrationResult,
+    type Problem,
+    type RestDevice,
+    type TabletEntry,
+} from './lib/config';
+import { isObject } from './lib/guards';
 import { CHANNELS, hasCustom, mqttOnlyIds, statesFor, type StateDef } from './lib/objects';
 import { Poller } from './lib/poller';
 import { fetchImage, fetchStatus, HttpError, sendRest, type RestTarget } from './lib/rest';
@@ -13,6 +33,10 @@ interface Tablet {
     config: DeviceConfig;
     online: boolean;
     failLogged: boolean;
+    /** Set by stopTablet; late status, image and command results of a stopped tablet are dropped */
+    stopped: boolean;
+    /** Aborts the tablet's in-flight requests when it stops */
+    abort: AbortController;
     poller?: Poller;
     submitStatus: (raw: unknown) => void;
     /** One write per image kind in flight, the newest image waiting (MQTT tablets push them unasked) */
@@ -21,6 +45,25 @@ interface Tablet {
     requestImage: Partial<Record<ImageKind, () => void>>;
 }
 
+/** One tablet as the device manager shows it. */
+interface TabletView {
+    id: string;
+    name: string;
+    /** Stored native, {} when missing or broken */
+    native: Record<string, unknown>;
+    enabled: boolean;
+    /** Registered in `tablets` */
+    running: boolean;
+    /** Valid configuration of the active transport */
+    device?: DeviceConfig;
+    /** Configuration error, refused start, failed start, or broker problem (running MQTT) */
+    problem?: Problem;
+}
+
+const ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
+/** States listed in a refused delete */
+const CUSTOM_LISTED = 10;
+
 function describeError(err: unknown): string {
     if (!(err instanceof Error)) {
         return String(err);
@@ -28,6 +71,35 @@ function describeError(err: unknown): string {
     const cause: unknown = err.cause;
     const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
     return typeof code === 'string' ? `${err.message} (${code})` : err.message;
+}
+
+/**
+ * Why a sent command failed.
+ *
+ * @param stateId command ID below the tablet
+ * @param err the error of the request
+ */
+function commandProblem(stateId: string, err: unknown): Problem {
+    return err instanceof HttpError && err.status === 403
+        ? problem('problemRemoteControl', stateId)
+        : problem('problemCommandFailed', stateId, describeError(err));
+}
+
+/**
+ * A tablet's native as the device manager forms send it, in the stored form.
+ *
+ * @param id object ID segment, the default topic ID
+ * @param form transport, host, port and topic ID as entered
+ * @param enabled whether the tablet runs
+ */
+function formNative(id: string, form: Record<string, unknown>, enabled: boolean): Record<string, unknown> {
+    return {
+        enabled,
+        transport: form.transport,
+        host: typeof form.host === 'string' ? form.host.trim() : '',
+        port: form.port,
+        topicId: normalizeTopicId((typeof form.topicId === 'string' && form.topicId.trim()) || id),
+    };
 }
 
 function commonOf(def: StateDef): ioBroker.StateCommon {
@@ -51,12 +123,21 @@ function commonOf(def: StateDef): ioBroker.StateCommon {
 }
 
 class Freekiosk extends utils.Adapter {
-    private settings?: InstanceConfig;
+    /** System language, for translated names */
+    public language: ioBroker.Languages = 'en';
+    // Replaced in onReady; the defaults carry an MQTT problem, so no broker starts before.
+    private settings: InstanceSettings = validateSettings({}).settings;
     private readonly tablets = new Map<string, Tablet>();
     private readonly byTopic = new Map<string, Tablet>();
+    /** Enabled tablets, running or not; info.connection counts them */
+    private enabledIds = new Set<string>();
+    /** Enabled tablets that cannot run: refused or failed start */
+    private readonly problems = new Map<string, Problem>();
     private broker?: Broker;
+    private brokerProblem?: Problem;
     private stopping = false;
-    private readonly abort = new AbortController();
+    /** Tail of the action queue; never rejects */
+    private queue: Promise<unknown> = Promise.resolve();
 
     public constructor(options: Partial<utils.AdapterOptions> = {}) {
         super({ ...options, name: 'freekiosk' });
@@ -78,31 +159,132 @@ class Freekiosk extends utils.Adapter {
 
     private async onReady(): Promise<void> {
         await this.setState('info.connection', false, true);
-        const native = this.config as unknown as Record<string, unknown>;
-        const { config, errors } = validateConfig(native);
-        for (const message of errors) {
-            this.log.error(message);
+        const migration = migrationRows(this.config.devices);
+        if (migration) {
+            await this.migrate(migration);
+            return;
         }
-        this.settings = config;
-        try {
-            await this.deleteRemovedTablets(native);
-        } catch (err) {
-            this.log.warn(`Removed tablets not cleaned up: ${describeError(err)}; trying again at the next start`);
+        const system = await this.getForeignObjectAsync('system.config');
+        this.language = system?.common.language || 'en';
+        // build/main.js -> admin/i18n, shared with the admin page
+        await I18n.init(path.join(__dirname, '..', 'admin'), this);
+        const { settings, errors } = validateSettings(this.config as unknown as Record<string, unknown>);
+        for (const p of errors) {
+            this.log.error(english(p));
         }
+        this.settings = settings;
+        this.on('stateChange', (id, state) => {
+            this.onStateChange(id, state).catch(err => this.log.error(`Command ${id} failed: ${describeError(err)}`));
+        });
+        await this.enqueue(() => this.startAll());
+    }
+
+    /**
+     * Turns the 0.1.x device table into device objects. The table is set to null, not deleted:
+     * js-controller fills missing native keys from io-package.json on every up- and downgrade, and
+     * 0.1.x deletes every tablet missing from its table, but reads null as "no table".
+     *
+     * @param result device objects to write and rows to report
+     */
+    private async migrate(result: MigrationResult): Promise<void> {
+        for (const { id, name, native } of result.create) {
+            await this.extendObjectAsync(id, { type: 'device', common: { name }, native });
+        }
+        for (const row of result.rejected) {
+            // JSON keeps control characters in the name out of the log line.
+            this.log.warn(
+                `Tablet not taken over from the device table (object ID unusable or used twice, or more than 50 tablets); add it again in the device manager: ${JSON.stringify(row)}`,
+            );
+        }
+        // Writing only this key leaves the encrypted settings untouched.
+        await this.extendForeignObjectAsync(`system.adapter.${this.namespace}`, { native: { devices: null } });
+        this.log.info('The tablets moved from the instance settings to the device manager; the instance restarts');
+    }
+
+    /**
+     * Runs one action after the other, so two quick clicks cannot interleave.
+     *
+     * @param job the action
+     */
+    private enqueue<T>(job: () => Promise<T>): Promise<T> {
+        const run = this.queue.then(job);
+        this.queue = run.catch(() => undefined);
+        return run;
+    }
+
+    /** Every device object directly below the namespace; a broken one becomes an entry without native. */
+    private async loadEntries(): Promise<TabletEntry[]> {
+        const prefix = `${this.namespace}.`;
+        const view = await this.getObjectViewAsync('system', 'device', {
+            startkey: prefix,
+            endkey: `${prefix}香`,
+        });
+        const entries: TabletEntry[] = [];
+        for (const row of view.rows) {
+            const id = row.id.slice(prefix.length);
+            if (!id || id.includes('.')) {
+                continue;
+            }
+            try {
+                entries.push({
+                    id,
+                    name: cleanName(row.value.common.name, id, this.language),
+                    native: row.value.native,
+                });
+            } catch {
+                entries.push({ id, name: id, native: undefined });
+            }
+        }
+        return entries;
+    }
+
+    private async startAll(): Promise<void> {
+        const entries = await this.loadEntries();
+        const results = validateTablets(entries, this.settings.mqttProblem);
+        this.enabledIds = new Set([...results].filter(([, r]) => r.enabled).map(([id]) => id));
+        for (const { id, name } of entries) {
+            const r = results.get(id);
+            if (!r?.enabled) {
+                continue;
+            }
+            if (r.problem) {
+                this.problems.set(id, r.problem);
+                this.log.error(`${name}: ${english(r.problem)}`);
+            } else if (r.device) {
+                await this.startTablet(r.device);
+            }
+        }
+        if (!this.enabledIds.size) {
+            this.log.warn(
+                'No tablet configured; add one in the device manager (instance settings, tab "Tablets", or the admin sidebar)',
+            );
+        }
+        await this.updateConnection();
+    }
+
+    /**
+     * Creates the tablet's objects, registers it and starts polling or adds its topic ID to the
+     * broker. Catches its own errors: the tablet gets "start failed" as its problem.
+     *
+     * @param device the tablet's validated settings
+     */
+    private async startTablet(device: DeviceConfig): Promise<void> {
+        // A running tablet restarts; an earlier problem is cleared.
+        await this.stopTablet(device.id);
         if (this.stopping) {
             return;
         }
-        if (!config.devices.length) {
-            this.log.warn(
-                'No valid tablet configured; add one in the instance settings. The MQTT broker starts only with an MQTT tablet in the table.',
-            );
-            return;
-        }
-        for (const device of config.devices) {
+        try {
+            await this.createObjects(device);
+            if (this.stopping) {
+                return;
+            }
             const tablet: Tablet = {
                 config: device,
                 online: false,
                 failLogged: false,
+                stopped: false,
+                abort: new AbortController(),
                 submitStatus: latestOnly(
                     raw => this.applyStatus(tablet, raw),
                     err => this.log.warn(`${device.name}: status not stored: ${describeError(err)}`),
@@ -110,85 +292,58 @@ class Freekiosk extends utils.Adapter {
                 submitImage: {},
                 requestImage: {},
             };
-            await this.createObjects(device);
-            if (this.stopping) {
-                return;
-            }
             // Registered only with its objects in place, so markOffline() never writes a missing state.
             this.tablets.set(device.id, tablet);
-            if (device.transport === 'mqtt') {
+            if (device.transport === 'rest') {
+                this.startPolling(tablet, device, this.settings.restInterval);
+            } else {
                 this.byTopic.set(device.topicId, tablet);
+                await this.ensureBroker();
+                this.broker?.addTopic(device.topicId);
             }
-        }
-        if (this.byTopic.size) {
-            await this.startBroker(config);
-            if (this.stopping) {
-                return;
+            for (const def of statesFor(device.transport).filter(s => s.write)) {
+                await this.subscribeStatesAsync(`${device.id}.${def.id}`);
             }
-        } else {
-            // A tablet set to MQTT before its row exists gets "connection refused"; this says why.
-            this.log.info('MQTT broker not started: no MQTT tablet in the device table');
+        } catch (err) {
+            const failed = problem('problemStartFailed', describeError(err));
+            this.log.error(`${device.name}: ${english(failed)}`);
+            await this.stopTablet(device.id);
+            this.problems.set(device.id, failed);
         }
-        for (const tablet of this.tablets.values()) {
-            if (tablet.config.transport === 'rest') {
-                this.startPolling(tablet, tablet.config, config.restInterval);
-            }
-        }
-        if (this.stopping) {
-            return;
-        }
-        this.on('stateChange', (id, state) => {
-            this.onStateChange(id, state).catch(err => this.log.error(`Command ${id} failed: ${describeError(err)}`));
-        });
-        for (const tablet of this.tablets.values()) {
-            for (const def of statesFor(tablet.config.transport).filter(s => s.write)) {
-                await this.subscribeStatesAsync(`${tablet.config.id}.${def.id}`);
-                if (this.stopping) {
-                    return;
-                }
-            }
-        }
+        await this.updateConnection();
     }
 
     /**
-     * Deletes the objects and images of every tablet whose row is gone from the device table,
-     * unless one of its states has custom settings.
+     * Stops polling, aborts in-flight requests, unsubscribes, removes the topic ID from the broker,
+     * marks the tablet stopped and offline and unregisters it.
      *
-     * @param native the instance's native settings
+     * @param id object ID segment
      */
-    private async deleteRemovedTablets(native: Record<string, unknown>): Promise<void> {
-        const prefix = `${this.namespace}.`;
-        const view = await this.getObjectViewAsync('system', 'device', {
-            startkey: prefix,
-            endkey: `${prefix}香`,
-        });
-        const existing = view.rows.map(row => row.id.slice(prefix.length)).filter(id => id && !id.includes('.'));
-        const removed = removedTablets(native, existing);
-        if (!removed.length) {
-            return;
+    private async stopTablet(id: string): Promise<void> {
+        this.problems.delete(id);
+        const tablet = this.tablets.get(id);
+        if (tablet) {
+            tablet.stopped = true;
+            tablet.abort.abort();
+            tablet.poller?.stop();
+            const { config } = tablet;
+            if (config.transport === 'mqtt') {
+                this.byTopic.delete(config.topicId);
+                // Disconnects the tablet without an online event; info.online is written below.
+                this.broker?.removeTopic(config.topicId);
+            }
+            this.tablets.delete(id);
+            try {
+                for (const def of statesFor(config.transport).filter(s => s.write)) {
+                    await this.unsubscribeStatesAsync(`${id}.${def.id}`);
+                }
+                await this.setStateAsync(`${id}.info.online`, false, true);
+            } catch (err) {
+                // The objects may be gone already.
+                this.log.debug(`${config.name}: stop: ${describeError(err)}`);
+            }
         }
-        const folders = new Set((await this.imageFolders()).filter(entry => entry.isDir).map(entry => entry.file));
-        for (const id of removed) {
-            if (this.stopping) {
-                return;
-            }
-            const states = await this.getObjectViewAsync('system', 'state', {
-                startkey: `${prefix}${id}.`,
-                endkey: `${prefix}${id}.香`,
-            });
-            const custom = states.rows.filter(row => hasCustom(row.value)).map(row => row.id);
-            if (custom.length) {
-                this.log.warn(
-                    `Tablet "${id}" is no longer in the device table, but its objects are kept because these have custom settings such as history: ${custom.join(', ')}. Remove the custom settings to have the objects deleted at the next start.`,
-                );
-                continue;
-            }
-            await this.delObjectAsync(id, { recursive: true });
-            if (folders.has(id)) {
-                await this.delFileAsync(this.namespace, id);
-            }
-            this.log.info(`Tablet "${id}" is no longer in the device table; its objects and images were deleted`);
-        }
+        await this.updateConnection();
     }
 
     /** Top level of the instance's file storage; empty before the first image was stored. */
@@ -205,7 +360,7 @@ class Freekiosk extends utils.Adapter {
     }
 
     private async createObjects(device: DeviceConfig): Promise<void> {
-        await this.extendObjectAsync(device.id, { type: 'device', common: { name: device.name }, native: {} });
+        // The device object itself stays as stored: its name and native belong to the device manager.
         const defs = statesFor(device.transport);
         // extendObject keeps common metadata current across versions; user renames are overwritten.
         for (const channel of new Set(defs.map(def => def.id.split('.')[0]))) {
@@ -240,7 +395,7 @@ class Freekiosk extends utils.Adapter {
     }
 
     private target(device: RestDevice): RestTarget {
-        return { host: device.host, port: device.port, apiKey: this.settings?.restApiKey ?? '' };
+        return { host: device.host, port: device.port, apiKey: this.settings.restApiKey };
     }
 
     private startPolling(tablet: Tablet, device: RestDevice, intervalSec: number): void {
@@ -255,14 +410,16 @@ class Freekiosk extends utils.Adapter {
         const { name, host } = device;
         let status: unknown;
         try {
-            status = await fetchStatus(this.target(device), this.abort.signal);
+            status = await fetchStatus(this.target(device), tablet.abort.signal);
         } catch (err) {
-            if (this.stopping) {
+            if (this.inactive(tablet)) {
                 return;
             }
             if (err instanceof HttpError && err.status === 401) {
-                const problem = this.settings?.restApiKey ? 'rejected the API key' : 'requires an API key';
-                this.log.error(`${name} (${host}) ${problem}; polling stops until the instance restarts`);
+                const reason = this.settings.restApiKey ? 'rejected the API key' : 'requires an API key';
+                this.log.error(
+                    `${name} (${host}) ${reason}; polling stops until the tablet is edited or re-enabled in the device manager or the instance restarts`,
+                );
                 tablet.poller?.stop();
             } else if (!tablet.failLogged) {
                 this.log.warn(
@@ -275,7 +432,7 @@ class Freekiosk extends utils.Adapter {
             await this.setOnline(tablet, false);
             return;
         }
-        if (this.stopping) {
+        if (this.inactive(tablet)) {
             return;
         }
         if (!tablet.online) {
@@ -287,14 +444,27 @@ class Freekiosk extends utils.Adapter {
             await this.setOnline(tablet, true);
             await this.applyStatus(tablet, status);
         } catch (err) {
-            if (!this.stopping) {
+            if (!this.inactive(tablet)) {
                 this.log.warn(`${name}: status not stored: ${describeError(err)}`);
             }
         }
     }
 
-    private async startBroker(config: InstanceConfig): Promise<void> {
-        // Broker events for a configured tablet, dropped once the adapter stops.
+    /**
+     * Starts the broker unless it runs or the MQTT settings are invalid. Every start of an MQTT tablet
+     * calls it, so a port that was busy is tried again. Known limit: an idle broker keeps the port
+     * until the next restart.
+     */
+    private async ensureBroker(): Promise<void> {
+        if (this.broker) {
+            return;
+        }
+        const settings = this.settings;
+        if (settings.mqttProblem) {
+            this.brokerProblem = settings.mqttProblem;
+            return;
+        }
+        // Broker events for a running tablet, dropped once the adapter stops.
         const forTablet =
             <A extends unknown[]>(handle: (tablet: Tablet, ...args: A) => void) =>
             (topicId: string, ...args: A): void => {
@@ -306,10 +476,11 @@ class Freekiosk extends utils.Adapter {
         try {
             const broker = await Broker.start(
                 {
-                    port: config.mqttPort,
-                    baseTopic: config.mqttBaseTopic,
-                    user: config.mqttUser,
-                    password: config.mqttPassword,
+                    port: settings.mqttPort,
+                    baseTopic: settings.mqttBaseTopic,
+                    user: settings.mqttUser,
+                    password: settings.mqttPassword,
+                    // MQTT tablets registered while an earlier attempt failed are known at once.
                     topicIds: [...this.byTopic.keys()],
                 },
                 {
@@ -329,7 +500,7 @@ class Freekiosk extends utils.Adapter {
                     }),
                     unknownTablet: topicId =>
                         this.log.info(
-                            `Tablet "${topicId}" connected but is not in the device table; enter ${topicId} as its topic ID`,
+                            `Tablet "${topicId}" connected but is unknown; add a tablet with topic ID ${topicId} in the device manager`,
                         ),
                     dropped: (topicId, reason) => this.log.warn(`${topicId}: message dropped, ${reason}`),
                     loginRefused: address =>
@@ -342,17 +513,28 @@ class Freekiosk extends utils.Adapter {
                 return;
             }
             this.broker = broker;
-            this.log.info(`MQTT broker listening on port ${config.mqttPort}`);
-            void registerUsedResource(this, 'tcpPort', { port: config.mqttPort });
+            this.brokerProblem = undefined;
+            this.log.info(`MQTT broker listening on port ${settings.mqttPort}`);
+            void registerUsedResource(this, 'tcpPort', { port: settings.mqttPort });
         } catch (err) {
             this.log.error(
-                `MQTT broker could not start on port ${config.mqttPort}: ${describeError(err)}. MQTT tablets stay offline; check the port in the instance settings.`,
+                `MQTT broker could not start on port ${settings.mqttPort}: ${describeError(err)}. MQTT tablets stay offline; check the port on the MQTT tab. Trying again with the next MQTT tablet that starts.`,
             );
+            this.brokerProblem = problem('problemBroker', describeError(err));
         }
     }
 
+    /**
+     * True once the adapter or the tablet stopped; its late results are dropped.
+     *
+     * @param tablet the tablet
+     */
+    private inactive(tablet: Tablet): boolean {
+        return this.stopping || tablet.stopped;
+    }
+
     private async applyStatus(tablet: Tablet, raw: unknown): Promise<void> {
-        if (this.stopping) {
+        if (this.inactive(tablet)) {
             return;
         }
         const { values, skipped } = mapStatus(raw, tablet.config.transport);
@@ -360,30 +542,49 @@ class Freekiosk extends utils.Adapter {
             this.log.debug(`${tablet.config.name}: skipped status fields ${skipped.join(', ')}`);
         }
         for (const [id, value] of values) {
-            if (this.stopping) {
+            if (this.inactive(tablet)) {
                 return;
             }
             await this.setStateChangedAsync(`${tablet.config.id}.${id}`, value, true);
+        }
+        if (this.inactive(tablet)) {
+            return;
         }
         await this.setStateAsync(`${tablet.config.id}.info.lastUpdate`, Date.now(), true);
     }
 
     private async setOnline(tablet: Tablet, online: boolean): Promise<void> {
-        if (this.stopping || tablet.online === online) {
+        if (this.inactive(tablet) || tablet.online === online) {
             return;
         }
         tablet.online = online;
         await this.setStateAsync(`${tablet.config.id}.info.online`, online, true);
-        const all = [...this.tablets.values()].every(t => t.online);
-        await this.setStateAsync('info.connection', all, true);
+        await this.updateConnection();
+    }
+
+    /**
+     * info.connection: true while at least one tablet is enabled, none of them has a problem and
+     * every one of them runs and is online.
+     */
+    private async updateConnection(): Promise<void> {
+        if (this.stopping) {
+            return;
+        }
+        const value =
+            this.enabledIds.size > 0 &&
+            [...this.enabledIds].every(id => !this.problems.has(id) && this.tablets.get(id)?.online === true);
+        await this.setStateChangedAsync('info.connection', value, true);
     }
 
     private async storeImage(tablet: Tablet, kind: ImageKind, data: Buffer, ext: 'png' | 'jpg'): Promise<void> {
-        if (this.stopping) {
+        if (this.inactive(tablet)) {
             return;
         }
         const file = `${tablet.config.id}/${kind}.${ext}`;
         await this.writeFileAsync(this.namespace, file, data);
+        if (this.inactive(tablet)) {
+            return;
+        }
         await this.setStateAsync(`${tablet.config.id}.images.${kind}`, `/${this.namespace}/${file}`, true);
         await this.setStateAsync(`${tablet.config.id}.images.${kind}Time`, Date.now(), true);
     }
@@ -398,54 +599,75 @@ class Freekiosk extends utils.Adapter {
         if (!tablet) {
             return;
         }
-        const stateId = relative.slice(dot + 1);
+        const result = await this.sendCommand(tablet, relative.slice(dot + 1), state.val);
+        if ('key' in result && !this.inactive(tablet)) {
+            this.log.warn(`${tablet.config.name}: ${english(result)}`);
+        }
+    }
+
+    /**
+     * Sends a command to a tablet: validation, offline check, transport, acknowledgement.
+     *
+     * @param tablet running tablet
+     * @param stateId command ID below the tablet, e.g. `screen.on`
+     * @param value the value to send
+     * @returns the acknowledged state, or why nothing was sent or the tablet refused
+     */
+    private async sendCommand(
+        tablet: Tablet,
+        stateId: string,
+        value: ioBroker.StateValue,
+    ): Promise<ioBroker.State | Problem> {
         const device = tablet.config;
-        const { name } = device;
-        const built = buildCommand(stateId, state.val);
+        const id = `${device.id}.${stateId}`;
+        const built = buildCommand(stateId, value);
         if ('error' in built) {
-            this.log.warn(`${name} ${stateId}: ${built.error}; nothing sent`);
-            return;
+            return problem('problemCommandInvalid', stateId, built.error);
         }
         if (!tablet.online) {
-            this.log.warn(`${name} is offline; ${stateId} not sent`);
-            return;
+            return problem('problemOffline', stateId);
         }
         const command = built.command;
         try {
             if (device.transport === 'rest') {
                 if (command.rest) {
-                    await sendRest(this.target(device), command.rest, this.abort.signal);
+                    await sendRest(this.target(device), command.rest, tablet.abort.signal);
                 } else if (command.image) {
+                    // Asynchronous: the button is acknowledged once the image is stored.
                     this.requestImage(tablet, device, command.image, id, stateId);
-                    return;
+                    return await this.stateOf(id);
                 } else {
-                    this.log.warn(`${name}: ${stateId} is not available over REST`);
-                    return;
+                    return problem('problemNotAvailable', stateId, 'REST');
                 }
                 tablet.poller?.trigger();
             } else {
                 if (!command.mqtt || !this.broker) {
-                    this.log.warn(`${name}: ${stateId} is not available over MQTT`);
-                    return;
+                    return problem('problemNotAvailable', stateId, 'MQTT');
                 }
                 if (command.image) {
                     // FreeKiosk ignores a capture of a stream that is off; unknown counts as on.
                     const stream = command.image === 'screenshot' ? 'screenshot' : 'camera';
                     const enabled = await this.getStateAsync(`${device.id}.images.${stream}Enabled`);
                     if (enabled?.val === false) {
-                        this.log.warn(
-                            `${name}: ${stateId} not sent; turn on the ${stream} image stream in FreeKiosk's MQTT settings`,
-                        );
-                        return;
+                        return problem('problemStreamOff', stateId, stream);
                     }
                 }
                 await this.broker.publish(device.topicId, command.mqtt.entity, command.mqtt.payload);
             }
             await this.setStateAsync(id, command.ackValue, true);
-            this.log.debug(`${name}: ${stateId} sent`);
+            this.log.debug(`${device.name}: ${stateId} sent`);
+            return await this.stateOf(id);
         } catch (err) {
-            this.commandFailed(name, stateId, err);
+            return commandProblem(stateId, err);
         }
+    }
+
+    private async stateOf(id: string): Promise<ioBroker.State> {
+        const state = await this.getStateAsync(id);
+        if (!state) {
+            throw new Error(`${id} has no state`);
+        }
+        return state;
     }
 
     /**
@@ -455,43 +677,245 @@ class Freekiosk extends utils.Adapter {
      * @param tablet REST tablet
      * @param device the tablet's settings
      * @param kind image to download
-     * @param id full ID of the button, acknowledged after the image is stored
+     * @param id ID of the button below the namespace, acknowledged after the image is stored
      * @param stateId button ID below the tablet, for log lines
      */
     private requestImage(tablet: Tablet, device: RestDevice, kind: ImageKind, id: string, stateId: string): void {
         const { name } = device;
         const request = (tablet.requestImage[kind] ??= latestOnly<void>(
             async () => {
-                const image = await fetchImage(this.target(device), kind, this.abort.signal);
-                if (this.stopping) {
+                const image = await fetchImage(this.target(device), kind, tablet.abort.signal);
+                if (this.inactive(tablet)) {
                     return;
                 }
                 await this.storeImage(tablet, kind, image.data, image.ext);
+                if (this.inactive(tablet)) {
+                    return;
+                }
                 await this.setStateAsync(id, true, true);
                 tablet.poller?.trigger();
                 this.log.debug(`${name}: ${stateId} sent`);
             },
-            err => this.commandFailed(name, stateId, err),
+            err => this.commandFailed(tablet, stateId, err),
         ));
         request();
     }
 
-    private commandFailed(name: string, stateId: string, err: unknown): void {
-        if (this.stopping) {
+    private commandFailed(tablet: Tablet, stateId: string, err: unknown): void {
+        if (this.inactive(tablet)) {
             return;
         }
-        if (err instanceof HttpError && err.status === 403) {
-            this.log.warn(`${name}: remote control is disabled in FreeKiosk; ${stateId} not executed`);
-        } else {
-            this.log.warn(`${name}: ${stateId} failed: ${describeError(err)}`);
+        this.log.warn(`${tablet.config.name}: ${english(commandProblem(stateId, err))}`);
+    }
+
+    /**
+     * Starts a tablet if its stored settings are valid.
+     *
+     * @param entry the tablet as stored
+     */
+    private async startEntry(entry: TabletEntry): Promise<void> {
+        const r = validateDevice(entry.id, entry.name, entry.native);
+        if ('device' in r) {
+            await this.startTablet(r.device);
         }
+    }
+
+    /** Every tablet with its stored settings and runtime state. Not queued. */
+    public async listTablets(): Promise<TabletView[]> {
+        const entries = await this.loadEntries();
+        return entries.map(({ id, name, native }) => {
+            const tablet = this.tablets.get(id);
+            const r = validateDevice(id, name, native);
+            const view: TabletView = {
+                id,
+                name,
+                native: isObject(native) ? native : {},
+                enabled: isEnabled(native),
+                running: tablet !== undefined,
+            };
+            if ('device' in r) {
+                view.device = r.device;
+            }
+            const found =
+                'problem' in r
+                    ? r.problem
+                    : (this.problems.get(id) ?? (tablet?.config.transport === 'mqtt' ? this.brokerProblem : undefined));
+            if (found) {
+                view.problem = found;
+            }
+            return view;
+        });
+    }
+
+    /**
+     * Adds and starts a tablet.
+     *
+     * @param id object ID segment
+     * @param name display name as entered
+     * @param native form data: transport, host, port, topic ID
+     * @returns why it was refused
+     */
+    public addTablet(id: string, name: string, native: Record<string, unknown>): Promise<Problem | undefined> {
+        return this.enqueue(async () => {
+            const entries = await this.loadEntries();
+            const candidate = { id, name: cleanName(name, id, this.language), native: formNative(id, native, true) };
+            const refused = checkAction(candidate, entries, this.settings.mqttProblem);
+            if (refused) {
+                return refused;
+            }
+            if (await this.getObjectAsync(id)) {
+                return problem('problemIdExists', id);
+            }
+            await this.extendObjectAsync(id, {
+                type: 'device',
+                common: { name: candidate.name },
+                native: candidate.native,
+            });
+            this.enabledIds.add(id);
+            await this.startEntry(candidate);
+            return undefined;
+        });
+    }
+
+    /**
+     * Changes a tablet: validate, stop, write, start. The object ID and `enabled` stay.
+     *
+     * @param id object ID segment
+     * @param name display name as entered
+     * @param native form data: transport, host, port, topic ID
+     * @returns why it was refused or failed
+     */
+    public editTablet(id: string, name: string, native: Record<string, unknown>): Promise<Problem | undefined> {
+        return this.enqueue(async () => {
+            const entries = await this.loadEntries();
+            const stored = entries.find(e => e.id === id);
+            if (!stored) {
+                return problem('problemNotFound', id);
+            }
+            const enabled = isEnabled(stored.native);
+            const candidate = { id, name: cleanName(name, id, this.language), native: formNative(id, native, enabled) };
+            const refused = checkAction(
+                candidate,
+                entries.filter(e => e !== stored),
+                this.settings.mqttProblem,
+            );
+            if (refused) {
+                return refused;
+            }
+            await this.stopTablet(id);
+            try {
+                await this.extendObjectAsync(id, { common: { name: candidate.name }, native: candidate.native });
+            } catch (err) {
+                if (enabled) {
+                    await this.startEntry(stored);
+                }
+                return problem('problemStartFailed', describeError(err));
+            }
+            if (enabled) {
+                await this.startEntry(candidate);
+            }
+            return undefined;
+        });
+    }
+
+    /**
+     * Switches a tablet on or off.
+     *
+     * @param id object ID segment
+     * @param enabled whether it runs
+     * @returns why enabling was refused
+     */
+    public setTabletEnabled(id: string, enabled: boolean): Promise<Problem | undefined> {
+        return this.enqueue(async () => {
+            const entries = await this.loadEntries();
+            const stored = entries.find(e => e.id === id);
+            if (!stored) {
+                return problem('problemNotFound', id);
+            }
+            if (!enabled) {
+                await this.extendObjectAsync(id, { native: { enabled: false } });
+                this.enabledIds.delete(id);
+                await this.stopTablet(id);
+                return undefined;
+            }
+            const candidate = {
+                ...stored,
+                native: { ...(isObject(stored.native) ? stored.native : {}), enabled: true },
+            };
+            const refused = checkAction(
+                candidate,
+                entries.filter(e => e !== stored),
+                this.settings.mqttProblem,
+            );
+            if (refused) {
+                return refused;
+            }
+            await this.extendObjectAsync(id, { native: { enabled: true } });
+            this.enabledIds.add(id);
+            await this.startEntry(candidate);
+            return undefined;
+        });
+    }
+
+    /**
+     * Deletes a tablet with its objects and images, unless one of its states has custom settings.
+     *
+     * @param id object ID segment
+     * @returns why nothing was deleted
+     */
+    public deleteTablet(id: string): Promise<Problem | undefined> {
+        return this.enqueue(async () => {
+            const prefix = `${this.namespace}.${id}.`;
+            const states = await this.getObjectViewAsync('system', 'state', {
+                startkey: prefix,
+                endkey: `${prefix}香`,
+            });
+            const custom = states.rows.filter(row => hasCustom(row.value)).map(row => row.id);
+            if (custom.length > CUSTOM_LISTED) {
+                const listed = custom.slice(0, CUSTOM_LISTED).join(', ');
+                return problem('problemKeptCustomMore', listed, custom.length - CUSTOM_LISTED);
+            }
+            if (custom.length) {
+                return problem('problemKeptCustom', custom.join(', '));
+            }
+            await this.stopTablet(id);
+            this.enabledIds.delete(id);
+            await this.delObjectAsync(id, { recursive: true });
+            // A device object with another ID (created by a script) has no image folder of ours.
+            if (ID_RE.test(id) && (await this.imageFolders()).some(entry => entry.isDir && entry.file === id)) {
+                await this.delFileAsync(this.namespace, id);
+            }
+            await this.updateConnection();
+            return undefined;
+        });
+    }
+
+    /**
+     * Sends a command through the same path as a state write. Not queued: commands must not wait
+     * for actions.
+     *
+     * @param id object ID segment
+     * @param stateId command ID below the tablet, e.g. `screen.on`
+     * @param value the value to send
+     * @returns the acknowledged state, or why nothing was sent
+     */
+    public async sendTabletCommand(
+        id: string,
+        stateId: string,
+        value: ioBroker.StateValue,
+    ): Promise<ioBroker.State | Problem> {
+        const tablet = this.tablets.get(id);
+        if (!tablet) {
+            return problem('problemNotRunning');
+        }
+        return this.sendCommand(tablet, stateId, value);
     }
 
     /** Stops all work and closes the broker; safe to call twice. */
     private async stopAll(): Promise<void> {
         this.stopping = true;
-        this.abort.abort();
         for (const tablet of this.tablets.values()) {
+            tablet.abort.abort();
             tablet.poller?.stop();
         }
         const broker = this.broker;
