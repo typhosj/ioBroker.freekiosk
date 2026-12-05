@@ -88,8 +88,79 @@ function createDevice(harness, id, name, native) {
     });
 }
 
+/**
+ * Writes the 0.1.x device table into the instance object. Written directly: changeAdapterConfig turns
+ * an array into an object when the instance has no devices key yet.
+ *
+ * @param harness integration test harness
+ * @param devices table rows
+ */
+async function setDeviceTable(harness, devices) {
+    const config = await getObject(harness, 'system.adapter.freekiosk.0');
+    config.native.devices = devices;
+    await call(harness.objects.setObject.bind(harness.objects), 'system.adapter.freekiosk.0', config);
+}
+
+/**
+ * Stops and starts the adapter, as js-controller does after the migration. The harness has no
+ * js-controller host: it refuses a second start once the adapter stopped, and the adapter refuses to
+ * start while its alive state is still true, which the host resets on exit; both are reset here.
+ *
+ * @param harness integration test harness
+ */
+async function restartAdapter(harness) {
+    await harness.stopAdapter();
+    harness._adapterExit = undefined;
+    await call(harness.states.setState.bind(harness.states), 'system.adapter.freekiosk.0.alive', {
+        val: false,
+        ack: true,
+    });
+    await harness.startAdapterAndWait();
+}
+
 tests.integration(path.join(__dirname, '..'), {
     defineAdditionalTests({ suite }) {
+        suite('migrates an empty device table and tries a busy broker port once', getHarness => {
+            it('logs the empty table and one broker error for two MQTT tablets', async function () {
+                this.timeout(90_000);
+                const harness = getHarness();
+                const busy = net.createServer();
+                await new Promise(resolve => busy.listen(0, resolve));
+                try {
+                    const mqttPort = busy.address().port;
+                    await harness.changeAdapterConfig('freekiosk', {
+                        native: { mqttPort, mqttUser: 'iob', mqttPassword: 'secret' },
+                    });
+                    await setDeviceTable(harness, []);
+                    const mqttNative = topicId => ({ enabled: true, transport: 'mqtt', host: '', port: 8080, topicId });
+                    await createDevice(harness, 'kitchen', 'Kitchen', mqttNative('kitchen'));
+                    await createDevice(harness, 'lobby', 'Lobby', mqttNative('lobby'));
+
+                    await harness.startAdapterAndWait();
+                    const instance = () => getObject(harness, 'system.adapter.freekiosk.0');
+                    await waitFor(async () => (await instance()).native.devices, null, 15_000);
+                    await waitFor(() => harness.hasLog('Device table was empty', 'info'), true, 5_000);
+                    expect(harness.hasLog('The tablets moved')).to.equal(false);
+
+                    await restartAdapter(harness);
+                    await waitFor(
+                        async () => !!(await getObject(harness, 'freekiosk.0.lobby.info.transport')),
+                        true,
+                        15_000,
+                    );
+                    await delay(1000);
+                    const brokerErrors = harness
+                        .getLogs('error')
+                        .filter(log => log.message.includes('MQTT broker could not start'));
+                    expect(brokerErrors).to.have.length(1);
+                    const get = async id => (await call(harness.states.getState.bind(harness.states), id))?.val;
+                    expect(await get('freekiosk.0.info.connection')).to.equal(false);
+                } finally {
+                    await new Promise(resolve => busy.close(resolve));
+                }
+            });
+        });
+
         suite('migrates the device table', getHarness => {
             it('turns the rows into device objects once and keeps the encrypted settings', async function () {
                 this.timeout(90_000);
@@ -98,11 +169,8 @@ tests.integration(path.join(__dirname, '..'), {
                 await harness.changeAdapterConfig('freekiosk', {
                     native: { mqttPort: await freePort(), mqttUser: 'iob', mqttPassword: 'secret' },
                 });
-                // Written directly: changeAdapterConfig turns an array into an object when the instance
-                // has no devices key yet.
                 const instance = () => getObject(harness, 'system.adapter.freekiosk.0');
-                const config = await instance();
-                config.native.devices = [
+                await setDeviceTable(harness, [
                     { ...rest, name: 'Hall', id: 'hall' },
                     { ...rest, enabled: false, name: 'Garage', id: 'garage', host: 'garage.lan' },
                     { ...rest, name: 'Bad', id: 'Bad.ID' },
@@ -116,11 +184,10 @@ tests.integration(path.join(__dirname, '..'), {
                         port: 8080,
                         topicId: 'Kitchen Wall',
                     },
-                ];
-                await call(harness.objects.setObject.bind(harness.objects), 'system.adapter.freekiosk.0', config);
+                ]);
                 // Kept by 0.1.x because of its history settings, with the empty native 0.1.x wrote.
                 await createTablet(harness, 'cellar', { 'history.0': { enabled: true } });
-                const password = config.native.mqttPassword;
+                const password = (await instance()).native.mqttPassword;
                 expect(password).to.be.a('string').and.not.equal('').and.not.equal('secret');
 
                 await harness.startAdapterAndWait();
@@ -145,16 +212,9 @@ tests.integration(path.join(__dirname, '..'), {
                 // The migration run starts no tablet; js-controller restarts the instance.
                 expect(await getObject(harness, 'freekiosk.0.hall.info.transport')).to.equal(null);
 
-                // The harness has no js-controller host that restarts the instance. It refuses a second
-                // start once the adapter stopped, and the adapter refuses to start while its alive state
-                // is still true, which the host resets on exit; both are reset here.
-                await harness.stopAdapter();
-                harness._adapterExit = undefined;
-                await call(harness.states.setState.bind(harness.states), 'system.adapter.freekiosk.0.alive', {
-                    val: false,
-                    ack: true,
-                });
-                await harness.startAdapterAndWait();
+                expect(harness.hasLog('The tablets moved', 'info')).to.equal(true);
+
+                await restartAdapter(harness);
                 await waitFor(
                     async () => !!(await getObject(harness, 'freekiosk.0.hall.info.transport')),
                     true,

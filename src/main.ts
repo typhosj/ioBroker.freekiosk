@@ -136,6 +136,8 @@ class Freekiosk extends utils.Adapter {
     private broker?: Broker;
     private brokerProblem?: Problem;
     private stopping = false;
+    /** Set while startAll runs: one broker attempt per instance start, not one per MQTT tablet */
+    private startingAll = false;
     /** Tail of the action queue; never rejects */
     private queue: Promise<unknown> = Promise.resolve();
 
@@ -198,7 +200,11 @@ class Freekiosk extends utils.Adapter {
         }
         // Writing only this key leaves the encrypted settings untouched.
         await this.extendForeignObjectAsync(`system.adapter.${this.namespace}`, { native: { devices: null } });
-        this.log.info('The tablets moved from the instance settings to the device manager; the instance restarts');
+        this.log.info(
+            result.create.length || result.rejected.length
+                ? 'The tablets moved from the instance settings to the device manager; the instance restarts'
+                : 'Device table was empty; nothing to migrate, the instance restarts once',
+        );
     }
 
     /**
@@ -242,17 +248,22 @@ class Freekiosk extends utils.Adapter {
         const entries = await this.loadEntries();
         const results = validateTablets(entries, this.settings.mqttProblem);
         this.enabledIds = new Set([...results].filter(([, r]) => r.enabled).map(([id]) => id));
-        for (const { id, name } of entries) {
-            const r = results.get(id);
-            if (!r?.enabled) {
-                continue;
+        this.startingAll = true;
+        try {
+            for (const { id, name } of entries) {
+                const r = results.get(id);
+                if (!r?.enabled) {
+                    continue;
+                }
+                if (r.problem) {
+                    this.problems.set(id, r.problem);
+                    this.log.error(`${name}: ${english(r.problem)}`);
+                } else if (r.device) {
+                    await this.startTablet(r.device);
+                }
             }
-            if (r.problem) {
-                this.problems.set(id, r.problem);
-                this.log.error(`${name}: ${english(r.problem)}`);
-            } else if (r.device) {
-                await this.startTablet(r.device);
-            }
+        } finally {
+            this.startingAll = false;
         }
         if (!this.enabledIds.size) {
             this.log.warn(
@@ -452,11 +463,11 @@ class Freekiosk extends utils.Adapter {
 
     /**
      * Starts the broker unless it runs or the MQTT settings are invalid. Every start of an MQTT tablet
-     * calls it, so a port that was busy is tried again. Known limit: an idle broker keeps the port
-     * until the next restart.
+     * by an action calls it, so a port that was busy is tried again; the instance start tries once.
+     * Known limit: an idle broker keeps the port until the next restart.
      */
     private async ensureBroker(): Promise<void> {
-        if (this.broker) {
+        if (this.broker || (this.startingAll && this.brokerProblem)) {
             return;
         }
         const settings = this.settings;
@@ -573,7 +584,8 @@ class Freekiosk extends utils.Adapter {
         const value =
             this.enabledIds.size > 0 &&
             [...this.enabledIds].every(id => !this.problems.has(id) && this.tablets.get(id)?.online === true);
-        await this.setStateChangedAsync('info.connection', value, true);
+        // A plain write: get-compare-set could lose a value when two calls interleave.
+        await this.setStateAsync('info.connection', value, true);
     }
 
     private async storeImage(tablet: Tablet, kind: ImageKind, data: Buffer, ext: 'png' | 'jpg'): Promise<void> {
@@ -802,12 +814,18 @@ class Freekiosk extends utils.Adapter {
             if (refused) {
                 return refused;
             }
+            // Only a configuration that ran goes back on a failed write; one the start refused keeps its problem.
+            const wasRunning = this.tablets.has(id);
+            const previousProblem = this.problems.get(id);
             await this.stopTablet(id);
             try {
                 await this.extendObjectAsync(id, { common: { name: candidate.name }, native: candidate.native });
             } catch (err) {
-                if (enabled) {
+                if (wasRunning) {
                     await this.startEntry(stored);
+                } else if (previousProblem) {
+                    this.problems.set(id, previousProblem);
+                    await this.updateConnection();
                 }
                 return problem('problemStartFailed', describeError(err));
             }
@@ -865,6 +883,10 @@ class Freekiosk extends utils.Adapter {
      */
     public deleteTablet(id: string): Promise<Problem | undefined> {
         return this.enqueue(async () => {
+            // Only a tablet: "info", "" or "hall.battery" would delete other objects of the instance.
+            if (!(await this.loadEntries()).some(e => e.id === id)) {
+                return problem('problemNotFound', id);
+            }
             const prefix = `${this.namespace}.${id}.`;
             const states = await this.getObjectViewAsync('system', 'state', {
                 startkey: prefix,
