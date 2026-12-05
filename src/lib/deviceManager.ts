@@ -313,7 +313,7 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
             items._name = { type: 'header', text: view.name, size: 4, ...FULL };
             const facts: [string, ioBroker.Translated, string?][] = [
                 ['info.version', ui('FreeKiosk version')],
-                ['info.androidVersion', ui('Android version')],
+                ['info.android', ui('Android version')],
                 ['info.ip', ui('IP address')],
                 ['battery.level', ui('Battery'), '%'],
             ];

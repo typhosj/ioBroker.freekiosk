@@ -14,6 +14,7 @@ import {
     type MessageContext,
 } from '@iobroker/dm-utils';
 import { problem, translated, validateDevice, type Problem } from './config';
+import { statesFor } from './objects';
 import {
     ADD_RULE,
     EDIT_RULE,
@@ -590,13 +591,7 @@ describe('device manager: details', () => {
         host.states['hall.info.ip'] = state('192.168.1.50');
         host.states['hall.battery.level'] = state(85);
         const got = await items(dm);
-        expect(Object.keys(got)).to.deep.equal([
-            '_name',
-            'info_version',
-            'info_androidVersion',
-            'info_ip',
-            'battery_level',
-        ]);
+        expect(Object.keys(got)).to.deep.equal(['_name', 'info_version', 'info_android', 'info_ip', 'battery_level']);
         expect(got._name).to.include({ type: 'header', text: 'Hall' });
         expect(got.info_version).to.deep.include({
             type: 'staticInfo',
@@ -607,12 +602,29 @@ describe('device manager: details', () => {
         expect(got.battery_level).to.deep.include({ data: '85', unit: '%' });
     });
 
+    it('reads states that both transports create, with their unit', async () => {
+        const { host, dm } = setup();
+        const keys = Object.keys(await items(dm)).filter(k => k !== '_name');
+        for (const key of keys) {
+            host.states[`hall.${key.replace('_', '.')}`] = state(1);
+        }
+        const got = await items(dm);
+        for (const transport of ['rest', 'mqtt'] as const) {
+            const defs = new Map(statesFor(transport).map(d => [d.id.replace('.', '_'), d]));
+            for (const key of keys) {
+                expect(defs.has(key), `${transport}: ${key}`).to.equal(true);
+                expect(got[key].data, key).to.equal('1');
+                expect(got[key].unit, key).to.equal(defs.get(key)?.unit);
+            }
+        }
+    });
+
     it('shows a dash without unit for a missing, null or empty value', async () => {
         const { host, dm } = setup();
         host.states['hall.info.version'] = state('');
         host.states['hall.battery.level'] = state(null);
         const got = await items(dm);
-        for (const key of ['info_version', 'info_androidVersion', 'info_ip', 'battery_level']) {
+        for (const key of ['info_version', 'info_android', 'info_ip', 'battery_level']) {
             expect(got[key].data, key).to.equal('—');
         }
         expect(got.battery_level).not.to.have.property('unit');
