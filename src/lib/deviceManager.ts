@@ -1,0 +1,436 @@
+import * as I18n from '@iobroker/adapter-core/i18n';
+import type { AdapterInstance } from '@iobroker/adapter-core';
+import {
+    ACTIONS,
+    DeviceManagement,
+    type ActionContext,
+    type ControlState,
+    type DeviceAction,
+    type DeviceControl,
+    type DeviceInfo,
+    type DeviceLoadContext,
+    type DeviceRefreshResponse,
+    type ErrorResponse,
+    type InstanceDetails,
+    type InstanceRefreshResponse,
+    type JsonFormData,
+    type JsonFormSchema,
+} from '@iobroker/dm-utils';
+import { isIP } from 'node:net';
+import { translated, type DeviceConfig, type Problem } from './config';
+
+/** One tablet as the device manager shows it. */
+export interface TabletView {
+    /** Object ID segment */
+    id: string;
+    /** Display name */
+    name: string;
+    /** Stored native, {} when missing or broken */
+    native: Record<string, unknown>;
+    /** Whether the tablet is switched on */
+    enabled: boolean;
+    /** Registered in `tablets` */
+    running: boolean;
+    /** Valid configuration of the active transport */
+    device?: DeviceConfig;
+    /** Configuration error, refused start, failed start, or broker problem (running MQTT) */
+    problem?: Problem;
+}
+
+/** What the device manager needs from the adapter; every action is validated and queued there. */
+export interface TabletHost {
+    /** Adapter namespace, e.g. freekiosk.0 */
+    readonly namespace: string;
+    /** System language */
+    readonly language: string;
+    /** Reads a state below the namespace */
+    getStateAsync(id: string): Promise<ioBroker.State | null | undefined>;
+    /** Every tablet with its stored settings and runtime state */
+    listTablets(): Promise<TabletView[]>;
+    /** Adds and starts a tablet; returns why it was refused */
+    addTablet(id: string, name: string, native: Record<string, unknown>): Promise<Problem | undefined>;
+    /** Changes a tablet; returns why it was refused or failed */
+    editTablet(id: string, name: string, native: Record<string, unknown>): Promise<Problem | undefined>;
+    /** Switches a tablet on or off; returns why enabling was refused */
+    setTabletEnabled(id: string, enabled: boolean): Promise<Problem | undefined>;
+    /** Deletes a tablet; returns why nothing was deleted */
+    deleteTablet(id: string): Promise<Problem | undefined>;
+    /** Sends a command; returns the acknowledged state or why nothing was sent */
+    sendTabletCommand(id: string, stateId: string, value: ioBroker.StateValue): Promise<ioBroker.State | Problem>;
+}
+
+/**
+ * Translated text of an admin/i18n key. Always call it with a string literal: the i18n test finds the
+ * keys by scanning the calls of this function for literals.
+ *
+ * @param key message key
+ */
+function ui(key: string): ioBroker.Translated {
+    return I18n.getTranslatedObject(key);
+}
+
+function message(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
+}
+
+function str(value: unknown): string {
+    return typeof value === 'string' ? value.trim() : '';
+}
+
+function hostPort(host: string, port: number): string {
+    return isIP(host) === 6 ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
+function failure(text: string): ErrorResponse {
+    return { error: { code: 1, message: text } };
+}
+
+/**
+ * The tablet settings of a form, as entered: form data is untrusted, the backend validates it.
+ *
+ * @param data form data
+ * @param enabled set for a new tablet
+ */
+export function nativeOf(data: JsonFormData, enabled?: boolean): Record<string, unknown> {
+    const d: Record<string, unknown> = data;
+    const fields = { transport: d.transport, host: d.host, port: d.port, topicId: d.topicId };
+    return enabled === undefined ? fields : { enabled, ...fields };
+}
+
+// The checks of validateDevice as admin expressions over `data`. Field validators and Apply rules are
+// built from the same snippets, so they cannot drift apart.
+const TRANSPORT_OK = `['rest', 'mqtt'].includes(data.transport)`;
+const ID_OK = `/^[A-Za-z0-9_-]{1,32}$/.test((data.id || '').trim()) && (data.id || '').trim() !== 'info'`;
+const HOST_OK = `(data.transport !== 'rest' || (h => /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/.test(h) || (/^[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*$/.test(h) && (() => { try { return !!new URL('http://[' + h + ']').host; } catch (e) { return false; } })()))((data.host || '').trim()))`;
+const PORT_OK = `(data.transport !== 'rest' || (Number.isInteger(data.port) && data.port >= 1 && data.port <= 65535))`;
+// Normalized like normalizeTopicId: lowercasing can make a text longer (İ becomes i + U+0307).
+const topicOk = (fallback: string): string =>
+    `(data.transport !== 'mqtt' || ((data.topicId || '').trim() || ${fallback}).toLowerCase().replace(/[^a-z0-9_-]/g, '_').length <= 64)`;
+const ADD_TOPIC_OK = topicOk(`(data.id || '').trim()`);
+// The edit form has no ID field; the stored ID comes along as data._id.
+const EDIT_TOPIC_OK = topicOk(`data._id || ''`);
+
+/** applyDisabledRule of the add form: true disables Apply */
+export const ADD_RULE = `!(${TRANSPORT_OK} && (${ID_OK}) && ${HOST_OK} && ${PORT_OK} && ${ADD_TOPIC_OK})`;
+/** applyDisabledRule of the edit form */
+export const EDIT_RULE = `!(${TRANSPORT_OK} && ${HOST_OK} && ${PORT_OK} && ${EDIT_TOPIC_OK})`;
+
+const FULL = { xs: 12, sm: 12, md: 12, lg: 12, xl: 12 } as const;
+
+/**
+ * The add or edit form.
+ *
+ * @param withId add form: with the object ID field
+ * @param error why the last attempt was refused, shown at the top
+ */
+export function formSchema(withId: boolean, error?: ioBroker.Translated): JsonFormSchema {
+    const items: JsonFormSchema['items'] = {};
+    if (error) {
+        items._error = { type: 'staticText', text: error, ...FULL };
+    }
+    items.name = { type: 'text', label: ui('Name'), maxLength: 64, ...FULL };
+    if (withId) {
+        items.id = {
+            type: 'text',
+            label: ui('Object ID'),
+            maxLength: 32,
+            validator: ID_OK,
+            help: ui('idHelp'),
+            ...FULL,
+        };
+    }
+    items.transport = {
+        type: 'select',
+        label: ui('Transport'),
+        options: [
+            { label: 'REST', value: 'rest' },
+            { label: 'MQTT', value: 'mqtt' },
+        ],
+        ...FULL,
+    };
+    items.host = {
+        type: 'text',
+        label: ui('Host'),
+        hidden: "data.transport !== 'rest'",
+        // json-config prepends no `return` to a validator that contains one.
+        validator: `return ${HOST_OK}`,
+        help: ui('hostHelp'),
+        ...FULL,
+        md: 8,
+        lg: 8,
+        xl: 8,
+    };
+    items.port = {
+        type: 'number',
+        label: ui('Port'),
+        min: 1,
+        max: 65535,
+        hidden: "data.transport !== 'rest'",
+        validator: PORT_OK,
+        help: ui('portHelp'),
+        ...FULL,
+        md: 4,
+        lg: 4,
+        xl: 4,
+    };
+    items.topicId = {
+        type: 'text',
+        label: ui('Topic ID'),
+        hidden: "data.transport !== 'mqtt'",
+        maxLength: 64,
+        validator: withId ? ADD_TOPIC_OK : EDIT_TOPIC_OK,
+        help: ui('topicIdHelp'),
+        ...FULL,
+    };
+    return { type: 'panel', items };
+}
+
+const NONE: DeviceRefreshResponse<string> = { refresh: 'none' };
+const DEVICES: DeviceRefreshResponse<string> = { refresh: 'devices' };
+
+/** Device Manager tab: add/edit forms, tablet cards and controls. All work happens in the adapter. */
+export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & TabletHost> {
+    /**
+     * No communication state: cards follow states through stateId bindings.
+     *
+     * @param adapter the adapter, which does all the work
+     */
+    public constructor(adapter: AdapterInstance & TabletHost) {
+        super(adapter);
+    }
+
+    protected getInstanceInfo(): InstanceDetails {
+        return {
+            apiVersion: 'v3',
+            actions: [
+                {
+                    id: 'add',
+                    icon: 'add',
+                    title: ui('Add tablet'),
+                    description: ui('Add tablet'),
+                    handler: context => this.add(context),
+                },
+            ],
+        };
+    }
+
+    protected async loadDevices(context: DeviceLoadContext<string>): Promise<void> {
+        let views: TabletView[] = [];
+        try {
+            views = await this.adapter.listTablets();
+        } catch (err) {
+            this.log.warn(`Device manager: loading the tablets failed: ${message(err)}`);
+        }
+        context.setTotalDevices(views.length);
+        for (const v of views) {
+            const actions = this.actionsOf(v);
+            try {
+                context.addDevice(await this.card(v, actions));
+            } catch (err) {
+                this.log.warn(`Device manager: card of ${v.id} failed: ${message(err)}`);
+                context.addDevice({
+                    id: v.id,
+                    name: v.name,
+                    enabled: v.enabled,
+                    status: { warning: message(err) },
+                    actions,
+                });
+            }
+        }
+    }
+
+    private async card(v: TabletView, actions: DeviceAction<string>[]): Promise<DeviceInfo<string>> {
+        const base = `${this.adapter.namespace}.${v.id}`;
+        const controls: DeviceControl<string>[] = [
+            {
+                id: 'version',
+                type: 'info',
+                label: ui('FreeKiosk version'),
+                stateId: `${base}.info.version`,
+                state: (await this.adapter.getStateAsync(`${v.id}.info.version`)) ?? undefined,
+                getStateHandler: () => this.current(v.id, 'info.version'),
+            },
+        ];
+        if (v.running) {
+            controls.push(
+                {
+                    id: 'screen',
+                    type: 'switch',
+                    label: ui('Screen'),
+                    stateId: `${base}.screen.on`,
+                    state: (await this.adapter.getStateAsync(`${v.id}.screen.on`)) ?? undefined,
+                    handler: (_id, _control, state: ControlState) => this.command(v.id, 'screen.on', state),
+                    getStateHandler: () => this.current(v.id, 'screen.on'),
+                },
+                {
+                    id: 'reload',
+                    type: 'button',
+                    label: ui('Reload'),
+                    icon: 'refresh',
+                    handler: () => this.command(v.id, 'commands.reload', true),
+                },
+            );
+        }
+        const device = v.device;
+        return {
+            id: v.id,
+            name: v.name,
+            identifier: device
+                ? device.transport === 'rest'
+                    ? hostPort(device.host, device.port)
+                    : device.topicId
+                : undefined,
+            manufacturer: { stateId: `${base}.info.manufacturer` },
+            model: { stateId: `${base}.info.model` },
+            status: v.problem
+                ? { warning: translated(v.problem) }
+                : {
+                      connection: {
+                          stateId: `${base}.info.online`,
+                          mapping: { true: 'connected', false: 'disconnected' },
+                      },
+                  },
+            enabled: v.enabled,
+            actions,
+            controls,
+        };
+    }
+
+    private actionsOf(v: TabletView): DeviceAction<string>[] {
+        return [
+            { id: ACTIONS.ENABLE_DISABLE, handler: (_id, context) => this.toggle(v, context) },
+            { id: 'edit', icon: 'edit', description: ui('Edit'), handler: (_id, context) => this.edit(v, context) },
+            {
+                id: 'delete',
+                icon: 'delete',
+                description: ui('Delete'),
+                confirmation: true,
+                handler: (_id, context) => this.remove(v.id, context),
+            },
+        ];
+    }
+
+    /**
+     * Runs an action and answers in any case: dm-utils never replies to a handler that throws.
+     *
+     * @param action name for the log
+     * @param context the dialog
+     * @param failed answer after an error
+     * @param run the action
+     */
+    private async guard<T>(action: string, context: ActionContext, failed: T, run: () => Promise<T>): Promise<T> {
+        try {
+            return await run();
+        } catch (err) {
+            this.log.warn(`Device manager: ${action} failed: ${message(err)}`);
+            try {
+                await context.showMessage(message(err));
+            } catch {
+                // The dialog is gone; the log has the reason.
+            }
+            return failed;
+        }
+    }
+
+    private add(context: ActionContext): Promise<InstanceRefreshResponse> {
+        return this.guard('add', context, { refresh: false }, async () => {
+            let data: JsonFormData = { name: '', id: '', transport: 'rest', host: '', port: 8080, topicId: '' };
+            let error: ioBroker.Translated | undefined;
+            for (;;) {
+                const result = await context.showForm(formSchema(true, error), {
+                    data,
+                    title: ui('Add tablet'),
+                    applyDisabledRule: ADD_RULE,
+                    maxWidth: 'sm',
+                });
+                if (!result) {
+                    return { refresh: false };
+                }
+                data = { ...data, ...result };
+                const p = await this.adapter.addTablet(str(data.id), str(data.name), nativeOf(data, true));
+                if (!p) {
+                    return { refresh: true };
+                }
+                error = translated(p);
+            }
+        });
+    }
+
+    private edit(v: TabletView, context: ActionContext): Promise<DeviceRefreshResponse<string>> {
+        return this.guard('edit', context, NONE, async () => {
+            let data: JsonFormData = {
+                transport: 'rest',
+                host: '',
+                port: 8080,
+                topicId: '',
+                ...v.native,
+                name: v.name,
+                _id: v.id,
+            };
+            let error: ioBroker.Translated | undefined;
+            for (;;) {
+                const result = await context.showForm(formSchema(false, error), {
+                    data,
+                    title: ui('Edit tablet'),
+                    applyDisabledRule: EDIT_RULE,
+                    maxWidth: 'sm',
+                });
+                if (!result) {
+                    return NONE;
+                }
+                data = { ...data, ...result };
+                const p = await this.adapter.editTablet(v.id, str(data.name), nativeOf(data));
+                if (!p) {
+                    return DEVICES;
+                }
+                error = translated(p);
+            }
+        });
+    }
+
+    private toggle(v: TabletView, context: ActionContext): Promise<DeviceRefreshResponse<string>> {
+        return this.guard('enable/disable', context, NONE, async () => {
+            const p = await this.adapter.setTabletEnabled(v.id, !v.enabled);
+            if (p) {
+                await context.showMessage(translated(p));
+                return NONE;
+            }
+            return DEVICES;
+        });
+    }
+
+    private remove(id: string, context: ActionContext): Promise<DeviceRefreshResponse<string>> {
+        return this.guard('delete', context, NONE, async () => {
+            const p = await this.adapter.deleteTablet(id);
+            if (p) {
+                await context.showMessage(translated(p));
+                return NONE;
+            }
+            return DEVICES;
+        });
+    }
+
+    private async command(
+        id: string,
+        stateId: string,
+        value: ioBroker.StateValue,
+    ): Promise<ioBroker.State | ErrorResponse> {
+        try {
+            const r = await this.adapter.sendTabletCommand(id, stateId, value);
+            // System language: translate() fills several placeholders correctly.
+            return 'key' in r ? failure(I18n.translate(r.key, ...r.args)) : r;
+        } catch (err) {
+            this.log.warn(`Device manager: ${stateId} failed: ${message(err)}`);
+            return failure(message(err));
+        }
+    }
+
+    private async current(id: string, stateId: string): Promise<ioBroker.State | ErrorResponse> {
+        try {
+            return (await this.adapter.getStateAsync(`${id}.${stateId}`)) ?? failure(`${stateId} has no value`);
+        } catch (err) {
+            this.log.warn(`Device manager: reading ${stateId} failed: ${message(err)}`);
+            return failure(message(err));
+        }
+    }
+}

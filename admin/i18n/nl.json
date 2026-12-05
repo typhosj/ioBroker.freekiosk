@@ -48,5 +48,19 @@
     "problemNotAvailable": "%s is niet beschikbaar via %s",
     "problemStreamOff": "%s niet verzonden; schakel de beeldstream %s in bij de MQTT-instellingen van FreeKiosk",
     "problemRemoteControl": "Afstandsbediening is uitgeschakeld in FreeKiosk; %s niet uitgevoerd",
-    "problemCommandFailed": "%s mislukt: %s"
+    "problemCommandFailed": "%s mislukt: %s",
+    "Add tablet": "Tablet toevoegen",
+    "Edit tablet": "Tablet bewerken",
+    "Edit": "Bewerken",
+    "Delete": "Verwijderen",
+    "Host": "Host",
+    "Port": "Poort",
+    "Topic ID": "Topic-ID",
+    "idHelp": "1-32 tekens A-Z, a-z, 0-9, _ of -, niet info, uniek ongeacht hoofdletters. Kan later niet worden gewijzigd: objecten en geschiedenis hangen ervan af.",
+    "hostHelp": "Hostnaam of IP-adres van de tablet, zonder http://, pad of %",
+    "portHelp": "REST-poort van FreeKiosk, 1-65535 (standaard 8080)",
+    "topicIdHelp": "De apparaatnaam uit de MQTT-instellingen van FreeKiosk, in elke schrijfwijze; leeg gebruikt de object-ID. Hoogstens 64 tekens, uniek onder de MQTT-tablets. Wordt in kleine letters opgeslagen, andere tekens dan a-z, 0-9, _ en - worden _.",
+    "FreeKiosk version": "FreeKiosk-versie",
+    "Screen": "Scherm",
+    "Reload": "Herladen"
 }

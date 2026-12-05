@@ -48,5 +48,19 @@
     "problemNotAvailable": "%s non è disponibile tramite %s",
     "problemStreamOff": "%s non inviato; attiva lo stream di immagini %s nelle impostazioni MQTT di FreeKiosk",
     "problemRemoteControl": "Il controllo remoto è disattivato in FreeKiosk; %s non eseguito",
-    "problemCommandFailed": "%s non riuscito: %s"
+    "problemCommandFailed": "%s non riuscito: %s",
+    "Add tablet": "Aggiungi tablet",
+    "Edit tablet": "Modifica tablet",
+    "Edit": "Modifica",
+    "Delete": "Elimina",
+    "Host": "Host",
+    "Port": "Porta",
+    "Topic ID": "ID topic",
+    "idHelp": "1-32 caratteri A-Z, a-z, 0-9, _ o -, non info, univoco senza distinguere maiuscole e minuscole. Non può essere modificato in seguito: oggetti e cronologia dipendono da esso.",
+    "hostHelp": "Nome host o indirizzo IP del tablet, senza http://, percorso o %",
+    "portHelp": "Porta REST di FreeKiosk, 1-65535 (predefinita 8080)",
+    "topicIdHelp": "Il nome del dispositivo nelle impostazioni MQTT di FreeKiosk, in qualsiasi grafia; se vuoto si usa l’ID oggetto. Al massimo 64 caratteri, univoco tra i tablet MQTT. Viene salvato in minuscolo, i caratteri diversi da a-z, 0-9, _ e - diventano _.",
+    "FreeKiosk version": "Versione di FreeKiosk",
+    "Screen": "Schermo",
+    "Reload": "Ricarica"
 }

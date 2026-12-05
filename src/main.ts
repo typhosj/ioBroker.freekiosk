@@ -22,6 +22,7 @@ import {
     type TabletEntry,
 } from './lib/config';
 import { isObject } from './lib/guards';
+import { FreekioskDeviceManager, type TabletHost, type TabletView } from './lib/deviceManager';
 import { CHANNELS, hasCustom, mqttOnlyIds, statesFor, type StateDef } from './lib/objects';
 import { Poller } from './lib/poller';
 import { fetchImage, fetchStatus, HttpError, sendRest, type RestTarget } from './lib/rest';
@@ -43,21 +44,6 @@ interface Tablet {
     submitImage: Partial<Record<ImageKind, (data: Buffer) => void>>;
     /** REST: one download per image kind in flight, one more requested download waiting */
     requestImage: Partial<Record<ImageKind, () => void>>;
-}
-
-/** One tablet as the device manager shows it. */
-interface TabletView {
-    id: string;
-    name: string;
-    /** Stored native, {} when missing or broken */
-    native: Record<string, unknown>;
-    enabled: boolean;
-    /** Registered in `tablets` */
-    running: boolean;
-    /** Valid configuration of the active transport */
-    device?: DeviceConfig;
-    /** Configuration error, refused start, failed start, or broker problem (running MQTT) */
-    problem?: Problem;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
@@ -122,7 +108,7 @@ function commonOf(def: StateDef): ioBroker.StateCommon {
     return common;
 }
 
-class Freekiosk extends utils.Adapter {
+class Freekiosk extends utils.Adapter implements TabletHost {
     /** System language, for translated names */
     public language: ioBroker.Languages = 'en';
     // Replaced in onReady; the defaults carry an MQTT problem, so no broker starts before.
@@ -134,6 +120,7 @@ class Freekiosk extends utils.Adapter {
     /** Enabled tablets that cannot run: refused or failed start */
     private readonly problems = new Map<string, Problem>();
     private broker?: Broker;
+    private deviceManager?: FreekioskDeviceManager;
     private brokerProblem?: Problem;
     private stopping = false;
     /** Set while startAll runs: one broker attempt per instance start, not one per MQTT tablet */
@@ -175,6 +162,8 @@ class Freekiosk extends utils.Adapter {
             this.log.error(english(p));
         }
         this.settings = settings;
+        // Before the tablets start, so the tab answers during a long start; actions wait in the queue.
+        this.deviceManager = new FreekioskDeviceManager(this);
         this.on('stateChange', (id, state) => {
             this.onStateChange(id, state).catch(err => this.log.error(`Command ${id} failed: ${describeError(err)}`));
         });
