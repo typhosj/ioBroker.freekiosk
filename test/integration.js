@@ -207,6 +207,9 @@ function answer(harness, reply, data) {
     return dm(harness, 'dm:actionProgress', { origin: reply.origin, data });
 }
 
+/** Polling interval of the REST tablets in these tests, in seconds (the adapter's minimum). */
+const REST_INTERVAL_S = 5;
+
 /**
  * Sets the instance settings; devices null as after the migration, so no start migrates.
  *
@@ -220,7 +223,7 @@ async function configure(harness, native) {
             mqttBaseTopic: 'freekiosk',
             mqttUser: '',
             mqttPassword: '',
-            restInterval: 5,
+            restInterval: REST_INTERVAL_S,
             restApiKey: 'k3y',
             devices: null,
             ...native,
@@ -229,29 +232,39 @@ async function configure(harness, native) {
 }
 
 /**
- * Fake FreeKiosk REST API: answers the status with the fixture, everything else with success.
+ * Fake FreeKiosk REST API: answers the status with the fixture, a screenshot with a PNG, everything else
+ * with success.
  *
- * @param statusDelayMs delay of the status answer
- * @returns the server, its port, the received requests (`METHOD url`), the aborted ones and the number of
- *     unanswered ones
+ * @param options test behaviour
+ * @param options.statusDelayMs delay of the status answer
+ * @param options.holdScreenshots keep screenshot downloads open until release() is called
+ * @returns the server, its port, the received requests (`METHOD url`), the aborted ones, the number of
+ *     unanswered ones and release(), which answers the held screenshots that are still open
  */
-async function restServer(statusDelayMs = 0) {
+async function restServer({ statusDelayMs = 0, holdScreenshots = false } = {}) {
     const requests = [];
     const aborted = [];
+    const held = [];
     let pending = 0;
     const server = http.createServer((req, res) => {
         requests.push(`${req.method} ${req.url}`);
         req.resume();
-        if (req.url === '/api/screenshot') {
-            res.writeHead(200, { 'Content-Type': 'image/png' }).end(PNG);
-            return;
-        }
         pending++;
-        const body = JSON.stringify(req.url === '/api/status' ? restStatus : { success: true, data: {} });
-        const timer = setTimeout(
-            () => res.writeHead(200, { 'Content-Type': 'application/json' }).end(body),
-            req.url === '/api/status' ? statusDelayMs : 0,
-        );
+        let timer;
+        if (req.url === '/api/screenshot') {
+            const send = () => res.writeHead(200, { 'Content-Type': 'image/png' }).end(PNG);
+            if (holdScreenshots) {
+                held.push(() => !res.destroyed && send());
+            } else {
+                send();
+            }
+        } else {
+            const body = JSON.stringify(req.url === '/api/status' ? restStatus : { success: true, data: {} });
+            timer = setTimeout(
+                () => res.writeHead(200, { 'Content-Type': 'application/json' }).end(body),
+                req.url === '/api/status' ? statusDelayMs : 0,
+            );
+        }
         res.on('close', () => {
             pending--;
             if (!res.writableFinished) {
@@ -266,7 +279,8 @@ async function restServer(statusDelayMs = 0) {
             server.close(resolve);
             server.closeAllConnections();
         });
-    return { server, port: server.address().port, requests, aborted, pending: () => pending, close };
+    const release = () => held.splice(0).forEach(send => send());
+    return { server, port: server.address().port, requests, aborted, pending: () => pending, release, close };
 }
 
 function restNative(port) {
@@ -740,17 +754,63 @@ tests.integration(path.join(__dirname, '..'), {
                     );
 
                     // Two polling intervals without a REST request.
-                    await delay(11_000);
+                    await delay((2 * REST_INTERVAL_S + 1) * 1000);
                     expect(polls()).to.equal(pollsAfterEdit);
                     expect(rest.requests.filter(r => r.startsWith('POST /api/screen'))).to.deep.equal([]);
 
-                    // Delete: objects and image folder gone, the MQTT client is disconnected.
-                    reply = await dm(harness, 'dm:deviceAction', { deviceId: 'hall', actionId: 'delete' });
+                    // Edit MQTT -> REST, as the GUI does after a refresh: the old topic's client is dropped.
+                    await loadDevices(harness);
+                    reply = await dm(harness, 'dm:deviceAction', { deviceId: 'hall', actionId: 'edit' });
+                    expect(reply.form.data).to.include({ transport: 'mqtt', topicId: 'kitchen' });
+                    reply = await answer(harness, reply, { ...reply.form.data, transport: 'rest' });
                     expect(reply.result).to.deep.equal({ refresh: 'devices' });
                     await closed;
                 } finally {
                     tablet.end(true);
                 }
+                // Polling is back; the topic ID stays stored for a switch back to MQTT.
+                await waitFor(() => get('freekiosk.0.hall.battery.level'), restStatus.data.battery.level, 15_000);
+                expect((await getObject(harness, 'freekiosk.0.hall'))?.native).to.deep.equal({
+                    ...restNative(rest.port),
+                    topicId: 'kitchen',
+                });
+
+                // The old topic ID is unknown now: no command subscription, its status changes nothing,
+                // and a command goes to the REST API instead.
+                const probe = await mqtt.connectAsync(`mqtt://127.0.0.1:${mqttPort}`, {
+                    username: 'iob',
+                    password: 'secret',
+                    reconnectPeriod: 0,
+                });
+                try {
+                    // The broker answers SUBACK 128 (refused); mqtt.js rejects on it.
+                    const subscribed = await probe.subscribeAsync('freekiosk/kitchen/set/#').then(
+                        () => 'granted',
+                        err => err.message,
+                    );
+                    expect(subscribed).to.equal('Subscribe error: Unspecified error');
+                    const commands = [];
+                    probe.on('message', topic => commands.push(topic));
+                    const stale = { ...mqttState, battery: { ...mqttState.battery, level: 33 } };
+                    await probe.publishAsync('freekiosk/kitchen/state', JSON.stringify(stale), { qos: 1 });
+                    await waitFor(
+                        () => harness.hasLog('Tablet "kitchen" connected but is unknown', 'info'),
+                        true,
+                        5_000,
+                    );
+                    await set('freekiosk.0.hall.screen.on', true);
+                    await waitFor(async () => rest.requests.includes('POST /api/screen/on'), true, 10_000);
+                    await delay(1000);
+                    expect(commands).to.deep.equal([]);
+                    expect(await get('freekiosk.0.hall.battery.level')).to.equal(restStatus.data.battery.level);
+                } finally {
+                    probe.end(true);
+                }
+
+                // Delete: objects and image folder gone.
+                await loadDevices(harness);
+                reply = await dm(harness, 'dm:deviceAction', { deviceId: 'hall', actionId: 'delete' });
+                expect(reply.result).to.deep.equal({ refresh: 'devices' });
                 expect(await objectIds(harness, 'freekiosk.0.hall')).to.deep.equal([]);
                 expect(await harness.objects.fileExists('freekiosk.0', 'hall/screenshot.png')).to.equal(false);
 
@@ -763,7 +823,9 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(await getObject(harness, 'freekiosk.0.cellar')).not.to.equal(null);
                 expect(await getObject(harness, 'freekiosk.0.cellar.info.online')).not.to.equal(null);
 
-                // Not a loaded device: dm-utils refuses before the adapter is asked.
+                // Not a loaded device: dm-utils' loaded-device check refuses it before deleteTablet is
+                // called, so this proves only that nothing is deleted; the stale card below reaches the
+                // adapter's own guard.
                 reply = await dm(harness, 'dm:deviceAction', { deviceId: 'info', actionId: 'delete' });
                 expect(reply.result.error.message).to.include('unknown device');
                 expect(await getObject(harness, 'freekiosk.0.info.connection')).not.to.equal(null);
@@ -824,7 +886,7 @@ tests.integration(path.join(__dirname, '..'), {
 
         suite('runtime: disabling aborts an in-flight request', getHarness => {
             let rest;
-            before(async () => (rest = await restServer(3000)));
+            before(async () => (rest = await restServer({ statusDelayMs: 3000 })));
             after(() => rest.close());
 
             it('closes the request and writes nothing after the action returned', async function () {
@@ -868,7 +930,8 @@ tests.integration(path.join(__dirname, '..'), {
                 const get = async id => (await getState(harness, id))?.val;
                 await configure(harness, {});
                 await createDevice(harness, 'valid', 'Valid', restNative(rest.port));
-                // A start that fails: a REST tablet must delete its MQTT-only states, and this one refuses.
+                // A start that fails without a test hook: a REST tablet deletes its MQTT-only states, and
+                // js-controller refuses delObject for an object with common.dontDelete ("not deletable").
                 await createDevice(harness, 'failing', 'Failing', restNative(rest.port));
                 await call(harness.objects.setObject.bind(harness.objects), 'freekiosk.0.failing.sensors.motion', {
                     type: 'state',
@@ -998,6 +1061,9 @@ tests.integration(path.join(__dirname, '..'), {
                         10_000,
                     );
                     await loadDevices(harness);
+                    // An end-state check only: nothing orders the late publish against stopTablet from
+                    // outside, and once removeTopic ran the broker drops it before applyStatus. The stopped
+                    // mark is covered by the REST tests (in-flight status and image after stop).
                     const deleted = dm(harness, 'dm:deviceAction', { deviceId: 'kitchen', actionId: 'delete' });
                     const later = { ...mqttState, battery: { ...mqttState.battery, level: 42 } };
                     tablet.publish('freekiosk/kitchen/state', JSON.stringify(later));
@@ -1010,6 +1076,55 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(await objectIds(harness, 'freekiosk.0.kitchen')).to.deep.equal([]);
                 const states = await call(harness.states.getKeys.bind(harness.states), 'freekiosk.0.kitchen.*');
                 expect(states).to.deep.equal([]);
+            });
+        });
+
+        suite('image after stop', getHarness => {
+            let rest;
+            before(async () => (rest = await restServer({ holdScreenshots: true })));
+            after(() => rest.close());
+
+            it('stores no screenshot of a tablet disabled or deleted during the download', async function () {
+                this.timeout(90_000);
+                const harness = getHarness();
+                const get = async id => (await getState(harness, id))?.val ?? null;
+                const set = (id, val) => call(harness.states.setState.bind(harness.states), id, { val, ack: false });
+                const screenshots = () => rest.requests.filter(r => r === 'GET /api/screenshot').length;
+                await configure(harness, {});
+                await createDevice(harness, 'cam1', 'Cam 1', restNative(rest.port));
+                await createDevice(harness, 'cam2', 'Cam 2', restNative(rest.port));
+                await harness.enableSendTo();
+                await harness.startAdapterAndWait();
+                await deviceManagerReady(harness);
+                await waitFor(() => get('freekiosk.0.cam1.info.online'), true, 15_000);
+                await waitFor(() => get('freekiosk.0.cam2.info.online'), true, 15_000);
+                await loadDevices(harness);
+
+                // Disabled while the screenshot download is open; the answer comes after the action returned.
+                await set('freekiosk.0.cam1.commands.screenshot', true);
+                await waitFor(async () => screenshots(), 1, 10_000);
+                let reply = await dm(harness, 'dm:deviceAction', { deviceId: 'cam1', actionId: 'enable/disable' });
+                expect(reply.result).to.deep.equal({ refresh: 'devices' });
+                rest.release();
+
+                // Deleted while the screenshot download is open.
+                await set('freekiosk.0.cam2.commands.screenshot', true);
+                await waitFor(async () => screenshots(), 2, 10_000);
+                reply = await dm(harness, 'dm:deviceAction', { deviceId: 'cam2', actionId: 'delete' });
+                expect(reply.result).to.deep.equal({ refresh: 'devices' });
+                rest.release();
+
+                await delay(2000);
+                expect(rest.aborted.filter(r => r === 'GET /api/screenshot')).to.have.length(2);
+                expect(await get('freekiosk.0.cam1.images.screenshot')).to.equal(null);
+                expect(await get('freekiosk.0.cam1.images.screenshotTime')).to.equal(null);
+                expect(await get('freekiosk.0.cam1.commands.screenshot')).to.equal(true);
+                expect((await getState(harness, 'freekiosk.0.cam1.commands.screenshot'))?.ack).to.equal(false);
+                expect(await harness.objects.fileExists('freekiosk.0', 'cam1/screenshot.png')).to.equal(false);
+                expect(await objectIds(harness, 'freekiosk.0.cam2')).to.deep.equal([]);
+                const states = await call(harness.states.getKeys.bind(harness.states), 'freekiosk.0.cam2.*');
+                expect(states).to.deep.equal([]);
+                expect(await harness.objects.fileExists('freekiosk.0', 'cam2/screenshot.png')).to.equal(false);
             });
         });
     },
