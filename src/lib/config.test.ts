@@ -339,6 +339,10 @@ describe('translated and english', () => {
         expect(de).to.contain('reload').and.to.contain('timeout');
         expect(de).to.not.contain('%s');
     });
+    it('keeps a placeholder or replacement pattern inside an argument literal', () => {
+        expect(translated(problem('problemCommandFailed', 'a%sb', 'timeout')).en).to.equal('a%sb failed: timeout');
+        expect(english(problem('problemCommandFailed', '%s', "$& $'"))).to.equal("%s failed: $& $'");
+    });
 });
 
 describe('i18n completeness', () => {

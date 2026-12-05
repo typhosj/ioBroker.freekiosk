@@ -135,12 +135,9 @@ export function problem(key: ProblemKey, ...args: (string | number)[]): Problem 
 export function translated(p: Problem): ioBroker.Translated {
     const result: Record<string, string> = {};
     for (const [lang, word] of Object.entries(I18n.getTranslatedObject(p.key, '%s'))) {
-        let out = word;
-        for (const arg of p.args) {
-            // A function replacer keeps "$&" and similar in an argument literal.
-            out = out.replace('%s', () => arg);
-        }
-        result[lang] = out;
+        let i = 0;
+        // One pass, so a "%s" inside an argument stays; a function replacer keeps "$&" and similar literal.
+        result[lang] = word.replace(/%s/g, () => p.args[i++] ?? '');
     }
     return result as ioBroker.Translated;
 }

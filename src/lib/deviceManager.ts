@@ -70,7 +70,8 @@ function ui(key: string): ioBroker.Translated {
 }
 
 function message(err: unknown): string {
-    return err instanceof Error ? err.message : String(err);
+    // dm-gui shows only a non-empty message; an empty one would leave the dialog open for good.
+    return (err instanceof Error ? err.message : String(err)) || 'unknown error';
 }
 
 function str(value: unknown): string {
@@ -358,12 +359,14 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
 
     private edit(v: TabletView, context: ActionContext): Promise<DeviceRefreshResponse<string>> {
         return this.guard('edit', context, NONE, async () => {
+            const n = v.native;
             let data: JsonFormData = {
                 transport: 'rest',
-                host: '',
-                port: 8080,
-                topicId: '',
-                ...v.native,
+                ...n,
+                // A hand-edited value of another type would make the form rules throw.
+                host: typeof n.host === 'string' ? n.host : '',
+                port: typeof n.port === 'number' ? n.port : 8080,
+                topicId: typeof n.topicId === 'string' ? n.topicId : '',
                 name: v.name,
                 _id: v.id,
             };
@@ -417,8 +420,12 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
     ): Promise<ioBroker.State | ErrorResponse> {
         try {
             const r = await this.adapter.sendTabletCommand(id, stateId, value);
-            // System language: translate() fills several placeholders correctly.
-            return 'key' in r ? failure(I18n.translate(r.key, ...r.args)) : r;
+            if (!('key' in r)) {
+                return r;
+            }
+            // In the system language; translated() keeps "$&" and similar in an argument literal.
+            const text = translated(r);
+            return failure(text[this.adapter.language] ?? text.en);
         } catch (err) {
             this.log.warn(`Device manager: ${stateId} failed: ${message(err)}`);
             return failure(message(err));

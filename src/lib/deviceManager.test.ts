@@ -260,6 +260,15 @@ describe('device manager: add', () => {
         expect(host.warns[0]).to.match(/^Device manager: add failed: .*boom/);
     });
 
+    it('shows a non-empty message for an error without text, so the dialog closes', async () => {
+        const { host, dm } = setup([]);
+        host.replies.addTablet = [new Error('')];
+        const { ctx, shown } = fakeContext([entered]);
+        expect(await runAdd(dm, ctx)).to.deep.equal({ refresh: false });
+        expect(shown.filter(s => s.kind === 'message').map(s => s.text)).to.deep.equal(['unknown error']);
+        expect(host.warns).to.deep.equal(['Device manager: add failed: unknown error']);
+    });
+
     it('still answers when showMessage throws inside the catch', async () => {
         const { host, dm } = setup([]);
         host.replies.addTablet = [new Error('boom')];
@@ -314,6 +323,24 @@ describe('device manager: edit', () => {
             topicId: '',
             _id: 'hall',
         });
+    });
+
+    it('coerces hand-edited fields of the wrong type, so the form rules run', async () => {
+        const native = { enabled: true, transport: 'rest', host: 5, port: '8080', topicId: { a: 1 } };
+        const { dm } = setup([restView({ native, device: undefined, problem: problem('problemHost') })]);
+        const { ctx, shown } = fakeContext([undefined]);
+        expect(await runAction(dm, 'hall', 'edit', ctx)).to.deep.equal({ refresh: 'none' });
+        const data = formData(shown[0]) as JsonFormData;
+        expect(data).to.deep.include({ transport: 'rest', host: '', port: 8080, topicId: '', _id: 'hall' });
+        const run = (code: string): unknown => (new Function('data', code) as (d: JsonFormData) => unknown)(data);
+        // An empty host disables Apply; nothing throws. Prefixes as in the agreement tests below.
+        expect(run(`return ${EDIT_RULE};`)).to.equal(true);
+        for (const item of Object.values(items(shown[0].schema))) {
+            if (typeof item.validator === 'string') {
+                const code = item.validator.includes('return') ? item.validator : `return ${item.validator}`;
+                expect(() => run(code), code).not.to.throw();
+            }
+        }
     });
 
     it('still answers when the host throws', async () => {
@@ -506,6 +533,15 @@ describe('device manager: controls', () => {
         const c = await control(dm, 'screen');
         expect(await c.handler?.('hall', 'screen', true, ctx)).to.deep.equal({
             error: { code: 1, message: 'Tablet is offline; screen.on not sent' },
+        });
+    });
+
+    it('keeps replacement patterns of an error text literal', async () => {
+        const { host, dm } = setup();
+        host.commandReply = problem('problemCommandFailed', 'screen.on', "a $& b $' c");
+        const c = await control(dm, 'screen');
+        expect(await c.handler?.('hall', 'screen', true, ctx)).to.deep.equal({
+            error: { code: 1, message: "screen.on failed: a $& b $' c" },
         });
     });
 
