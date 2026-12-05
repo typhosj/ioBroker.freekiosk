@@ -390,6 +390,32 @@ describe('Broker', () => {
             expect(rec.calls).to.deep.include(['status', 'lobby', { a: 1 }]);
         });
 
+        it('makes a client that announced itself under an unknown topic id reconnect once it is added', async () => {
+            await restart([]);
+            // FreeKiosk sends its availability once per connect, and the broker strips retain.
+            const client = await tablet({ clientId: 'freekiosk_lobby', reconnectPeriod: 50 });
+            const announce = (): void => void client.publish('freekiosk/lobby/availability', 'online');
+            client.on('connect', announce);
+            announce();
+            await client.publishAsync('freekiosk/lobby/state', '{"a":1}');
+            await until(() => rec.calls.some(c => c[0] === 'unknownTablet'));
+            broker.addTopic('lobby');
+            await until(() => broker.isOnline('lobby'));
+            expect(rec.calls).to.deep.include(['online', 'lobby', true]);
+        });
+
+        it('leaves a client bound to a known topic id connected when another topic id it used is added', async () => {
+            await restart(['kitchen']);
+            const client = await tablet();
+            await client.publishAsync('freekiosk/kitchen/availability', 'online');
+            await client.publishAsync('freekiosk/garage/state', '{}');
+            await until(() => broker.isOnline('kitchen') && rec.calls.some(c => c[0] === 'unknownTablet'));
+            broker.addTopic('garage');
+            await new Promise(resolve => setTimeout(resolve, 200));
+            expect(client.connected).to.equal(true);
+            expect(broker.isOnline('kitchen')).to.equal(true);
+        });
+
         it('forgets a topic id removed while running', async () => {
             await restart(['lobby']);
             expect(maxConnections()).to.equal(6);

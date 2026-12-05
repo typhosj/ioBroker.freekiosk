@@ -122,6 +122,8 @@ export class Broker {
     private readonly lastOnline = new Map<string, boolean>();
     private readonly reported = new Set<string>();
     private readonly unknownSeen = new Set<string>();
+    /** Last unbound client per unknown topic id; addTopic makes it reconnect so it announces itself again. */
+    private readonly unknownClient = new Map<string, Client>();
     private readonly refusedSeen = new Set<string>();
     private readonly known: Set<string>;
     private readonly userHash: Buffer;
@@ -178,6 +180,12 @@ export class Broker {
                     this.unknownSeen.add(name);
                     this.events.unknownTablet(name);
                 }
+                if (
+                    !this.boundTo.has(client) &&
+                    (this.unknownClient.has(parsed.topicId) || this.unknownClient.size < UNKNOWN_MAX)
+                ) {
+                    this.unknownClient.set(parsed.topicId, client);
+                }
                 done(null);
                 return;
             }
@@ -212,6 +220,11 @@ export class Broker {
         // aedes is an EventEmitter whose typings omit 'error'; without a listener it would crash the adapter.
         (aedes as EventEmitter).on('error', (err: Error) => events.error(err));
         aedes.on('clientDisconnect', (client: Client) => {
+            for (const [unknown, c] of this.unknownClient) {
+                if (c === client) {
+                    this.unknownClient.delete(unknown);
+                }
+            }
             const topicId = this.boundTo.get(client);
             if (topicId !== undefined && this.owner.get(topicId) === client) {
                 this.owner.delete(topicId);
@@ -302,13 +315,20 @@ export class Broker {
     }
 
     /**
-     * Accepts a tablet topic ID from now on.
+     * Accepts a tablet topic ID from now on. A client that already used it while it was unknown is
+     * closed: FreeKiosk announces its availability and subscribes to commands only on connect, and both
+     * went nowhere while the topic ID was unknown.
      *
      * @param topicId tablet topic id in normal form
      */
     addTopic(topicId: string): void {
         this.known.add(topicId);
         this.server.maxConnections = this.known.size + 5;
+        const client = this.unknownClient.get(topicId);
+        this.unknownClient.delete(topicId);
+        if (client && !this.boundTo.has(client)) {
+            client.close();
+        }
     }
 
     /**
