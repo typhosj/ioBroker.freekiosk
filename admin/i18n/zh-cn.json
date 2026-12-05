@@ -53,6 +53,11 @@
     "portHelp": "FreeKiosk 的 REST 端口，1-65535（默认 8080）",
     "topicIdHelp": "FreeKiosk MQTT 设置中的设备名称，大小写不限；留空则使用对象 ID。最多 64 个字符，在 MQTT 平板中唯一。保存时转为小写，a-z、0-9、_ 和 - 以外的字符变为 _。",
     "FreeKiosk version": "FreeKiosk 版本",
-    "Screen": "屏幕",
-    "Reload": "重新加载"
+    "Screen on": "屏幕开启",
+    "screenHelp": "打开或关闭平板电脑的屏幕",
+    "Reload page": "重新加载页面",
+    "reloadHelp": "重新加载 FreeKiosk 中显示的页面；平板电脑本身不会重启",
+    "Android version": "Android 版本",
+    "IP address": "IP 地址",
+    "Battery": "电池"
 }

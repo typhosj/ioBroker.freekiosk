@@ -7,6 +7,7 @@ import {
     type ControlState,
     type DeviceAction,
     type DeviceControl,
+    type DeviceDetails,
     type DeviceInfo,
     type DeviceLoadContext,
     type DeviceRefreshResponse,
@@ -17,7 +18,7 @@ import {
     type JsonFormSchema,
 } from '@iobroker/dm-utils';
 import { isIP } from 'node:net';
-import { translated, type DeviceConfig, type Problem } from './config';
+import { problem, translated, type DeviceConfig, type Problem } from './config';
 
 /** One tablet as the device manager shows it. */
 export interface TabletView {
@@ -242,32 +243,29 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
 
     private async card(v: TabletView, actions: DeviceAction<string>[]): Promise<DeviceInfo<string>> {
         const base = `${this.adapter.namespace}.${v.id}`;
-        const controls: DeviceControl<string>[] = [
-            {
-                id: 'version',
-                type: 'info',
-                label: ui('FreeKiosk version'),
-                stateId: `${base}.info.version`,
-                state: (await this.adapter.getStateAsync(`${v.id}.info.version`)) ?? undefined,
-                getStateHandler: () => this.current(v.id, 'info.version'),
-            },
-        ];
+        // Only commands: a stopped tablet takes none, so its card has no control button. Read-only facts
+        // go to the details dialog, where they get a table layout.
+        const controls: DeviceControl<string>[] = [];
         if (v.running) {
             controls.push(
                 {
                     id: 'screen',
                     type: 'switch',
-                    label: ui('Screen'),
+                    label: ui('Screen on'),
+                    description: ui('screenHelp'),
                     stateId: `${base}.screen.on`,
                     state: (await this.adapter.getStateAsync(`${v.id}.screen.on`)) ?? undefined,
                     handler: (_id, _control, state: ControlState) => this.command(v.id, 'screen.on', state),
                     getStateHandler: () => this.current(v.id, 'screen.on'),
                 },
+                { id: 'separator', type: 'divider', style: { margin: '8px 0' } },
                 {
                     id: 'reload',
                     type: 'button',
-                    label: ui('Reload'),
+                    label: ui('Reload page'),
+                    description: ui('reloadHelp'),
                     icon: 'refresh',
+                    variant: 'outlined',
                     handler: () => this.command(v.id, 'commands.reload', true),
                 },
             );
@@ -292,9 +290,49 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
                       },
                   },
             enabled: v.enabled,
+            hasDetails: true,
             actions,
             controls,
         };
+    }
+
+    /**
+     * The details dialog: name and read-only facts of a tablet as they are now. Always a schema: dm-gui
+     * renders the answer as a form and shows nothing usable for an error.
+     *
+     * @param id tablet ID, from the GUI
+     */
+    protected async getDeviceDetails(id: string): Promise<DeviceDetails<string>> {
+        const items: JsonFormSchema['items'] = {};
+        try {
+            const view = (await this.adapter.listTablets()).find(v => v.id === id);
+            if (!view) {
+                items._error = { type: 'staticText', text: translated(problem('problemNotFound', id)), ...FULL };
+                return { id, schema: { type: 'panel', items } };
+            }
+            items._name = { type: 'header', text: view.name, size: 4, ...FULL };
+            const facts: [string, ioBroker.Translated, string?][] = [
+                ['info.version', ui('FreeKiosk version')],
+                ['info.androidVersion', ui('Android version')],
+                ['info.ip', ui('IP address')],
+                ['battery.level', ui('Battery'), '%'],
+            ];
+            for (const [stateId, label, unit] of facts) {
+                const val = (await this.adapter.getStateAsync(`${id}.${stateId}`))?.val;
+                const known = val !== null && val !== undefined && val !== '';
+                items[stateId.replace('.', '_')] = {
+                    type: 'staticInfo',
+                    label,
+                    data: known ? String(val) : '—',
+                    ...(known && unit ? { unit } : {}),
+                    ...FULL,
+                };
+            }
+        } catch (err) {
+            this.log.warn(`Device manager: details of ${id} failed: ${message(err)}`);
+            items._error = { type: 'staticText', text: message(err), ...FULL };
+        }
+        return { id, schema: { type: 'panel', items } };
     }
 
     private actionsOf(v: TabletView): DeviceAction<string>[] {

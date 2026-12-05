@@ -5,6 +5,7 @@ import type { AdapterInstance } from '@iobroker/adapter-core';
 import {
     ACTIONS,
     type ActionContext,
+    type DeviceDetails,
     type DeviceInfo,
     type DeviceLoadContext,
     type InstanceDetails,
@@ -153,6 +154,7 @@ function mqttView(): TabletView {
 interface Internals {
     getInstanceInfo(): InstanceDetails;
     loadDevices(context: DeviceLoadContext<string>): Promise<void>;
+    getDeviceDetails(id: string): Promise<DeviceDetails<string>>;
 }
 
 function setup(views: TabletView[] = [restView()]): { host: FakeHost; dm: Internals } {
@@ -434,24 +436,27 @@ describe('device manager: cards', () => {
         expect(out.map(c => c.enabled)).to.deep.equal([true, false]);
     });
 
-    it('has controls version, screen, reload while running, only version when stopped', async () => {
+    it('has screen and reload with explanations while running, no controls when stopped', async () => {
         const { host, dm } = setup([restView(), { ...mqttView(), running: false }]);
-        host.states['hall.info.version'] = state('1.2.3');
         host.states['hall.screen.on'] = state(true);
         const [running, stopped] = await cards(dm);
-        expect(running.controls?.map(c => c.id)).to.deep.equal(['version', 'screen', 'reload']);
+        expect(running.controls?.map(c => c.id)).to.deep.equal(['screen', 'separator', 'reload']);
         expect(running.controls?.[0]).to.deep.include({
-            type: 'info',
-            stateId: 'freekiosk.0.hall.info.version',
-            state: state('1.2.3'),
-        });
-        expect(running.controls?.[1]).to.deep.include({
             type: 'switch',
+            label: I18n.getTranslatedObject('Screen on'),
+            description: I18n.getTranslatedObject('screenHelp'),
             stateId: 'freekiosk.0.hall.screen.on',
             state: state(true),
         });
-        expect(stopped.controls?.map(c => c.id)).to.deep.equal(['version']);
-        expect(stopped.controls?.[0].state).to.equal(undefined);
+        expect(running.controls?.[1]).to.include({ type: 'divider' });
+        expect(running.controls?.[2]).to.deep.include({
+            type: 'button',
+            label: I18n.getTranslatedObject('Reload page'),
+            description: I18n.getTranslatedObject('reloadHelp'),
+            variant: 'outlined',
+        });
+        expect(stopped.controls).to.deep.equal([]);
+        expect([running.hasDetails, stopped.hasDetails]).to.deep.equal([true, true]);
     });
 
     it('binds status, model and manufacturer, and offers enable/disable, edit and delete', async () => {
@@ -491,7 +496,7 @@ describe('device manager: cards', () => {
         expect(out.map(c => c.id)).to.deep.equal(['hall', 'kitchen']);
         expect(out[0].status).to.have.property('warning');
         expect(out[0].actions?.map(a => a.id)).to.include('delete');
-        expect(out[1].controls?.map(c => c.id)).to.deep.equal(['version', 'screen', 'reload']);
+        expect(out[1].controls?.map(c => c.id)).to.deep.equal(['screen', 'separator', 'reload']);
         expect(host.warns).to.have.length(1);
     });
 
@@ -564,12 +569,84 @@ describe('device manager: controls', () => {
     it('getStateHandler returns the current state, or an ErrorResponse when there is none', async () => {
         const { host, dm } = setup();
         const screen = await control(dm, 'screen');
-        const version = await control(dm, 'version');
+        expect(await screen.getStateHandler?.('hall', 'screen', ctx)).to.have.nested.property('error.code', 1);
         host.states['hall.screen.on'] = state(false);
         expect(await screen.getStateHandler?.('hall', 'screen', ctx)).to.deep.equal(state(false));
-        expect(await version.getStateHandler?.('hall', 'version', ctx)).to.have.nested.property('error.code', 1);
+    });
+});
+
+describe('device manager: details', () => {
+    type Item = { type: string; label?: unknown; data?: unknown; unit?: unknown; text?: unknown };
+    async function items(dm: Internals, id = 'hall'): Promise<Record<string, Item>> {
+        const details = await dm.getDeviceDetails(id);
+        expect(details.id).to.equal(id);
+        expect(details.data).to.equal(undefined); // a name in data would rename the card
+        return details.schema.items;
+    }
+
+    it('shows the name and the facts, with unit only for a known value', async () => {
+        const { host, dm } = setup();
         host.states['hall.info.version'] = state('1.2.3');
-        expect(await version.getStateHandler?.('hall', 'version', ctx)).to.deep.equal(state('1.2.3'));
+        host.states['hall.info.ip'] = state('192.168.1.50');
+        host.states['hall.battery.level'] = state(85);
+        const got = await items(dm);
+        expect(Object.keys(got)).to.deep.equal([
+            '_name',
+            'info_version',
+            'info_androidVersion',
+            'info_ip',
+            'battery_level',
+        ]);
+        expect(got._name).to.include({ type: 'header', text: 'Hall' });
+        expect(got.info_version).to.deep.include({
+            type: 'staticInfo',
+            label: I18n.getTranslatedObject('FreeKiosk version'),
+            data: '1.2.3',
+        });
+        expect(got.info_ip.data).to.equal('192.168.1.50');
+        expect(got.battery_level).to.deep.include({ data: '85', unit: '%' });
+    });
+
+    it('shows a dash without unit for a missing, null or empty value', async () => {
+        const { host, dm } = setup();
+        host.states['hall.info.version'] = state('');
+        host.states['hall.battery.level'] = state(null);
+        const got = await items(dm);
+        for (const key of ['info_version', 'info_androidVersion', 'info_ip', 'battery_level']) {
+            expect(got[key].data, key).to.equal('—');
+        }
+        expect(got.battery_level).not.to.have.property('unit');
+    });
+
+    it('shows 0 % as a value, not as missing', async () => {
+        const { host, dm } = setup();
+        host.states['hall.battery.level'] = state(0);
+        expect((await items(dm)).battery_level).to.deep.include({ data: '0', unit: '%' });
+    });
+
+    it('answers an unknown or hostile ID with a message and reads no state', async () => {
+        const { host, dm } = setup();
+        const read: string[] = [];
+        const getState = host.getStateAsync.bind(host);
+        host.getStateAsync = id => (read.push(id), getState(id));
+        for (const id of ['nope', '', '../system', 'hall.info']) {
+            const got = await items(dm, id);
+            expect(Object.keys(got), id).to.deep.equal(['_error']);
+            expect(got._error.text).to.deep.equal(translated(problem('problemNotFound', id)));
+        }
+        expect(read).to.deep.equal([]);
+        expect(host.warns).to.deep.equal([]);
+    });
+
+    it('still answers with a schema when reading fails', async () => {
+        const { host, dm } = setup();
+        host.failStatesOf = 'hall';
+        const got = await items(dm);
+        expect(got._error).to.include({ type: 'staticText', text: 'db down' });
+        expect(host.warns).to.have.length(1);
+
+        host.listTablets = () => Promise.reject(new Error('list down'));
+        expect((await items(dm))._error.text).to.equal('list down');
     });
 });
 

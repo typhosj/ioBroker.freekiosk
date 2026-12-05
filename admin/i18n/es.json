@@ -53,6 +53,11 @@
     "portHelp": "Puerto REST de FreeKiosk, 1-65535 (por defecto 8080)",
     "topicIdHelp": "El nombre del dispositivo de los ajustes MQTT de FreeKiosk, con cualquier escritura; vacío usa el ID de objeto. Como máximo 64 caracteres, único entre las tabletas MQTT. Se guarda en minúsculas; los caracteres distintos de a-z, 0-9, _ y - pasan a ser _.",
     "FreeKiosk version": "Versión de FreeKiosk",
-    "Screen": "Pantalla",
-    "Reload": "Recargar"
+    "Screen on": "Pantalla encendida",
+    "screenHelp": "Enciende o apaga la pantalla de la tableta",
+    "Reload page": "Recargar página",
+    "reloadHelp": "Recarga la página mostrada en FreeKiosk; la tableta no se reinicia",
+    "Android version": "Versión de Android",
+    "IP address": "Dirección IP",
+    "Battery": "Batería"
 }

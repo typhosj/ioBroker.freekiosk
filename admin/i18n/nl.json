@@ -53,6 +53,11 @@
     "portHelp": "REST-poort van FreeKiosk, 1-65535 (standaard 8080)",
     "topicIdHelp": "De apparaatnaam uit de MQTT-instellingen van FreeKiosk, in elke schrijfwijze; leeg gebruikt de object-ID. Hoogstens 64 tekens, uniek onder de MQTT-tablets. Wordt in kleine letters opgeslagen, andere tekens dan a-z, 0-9, _ en - worden _.",
     "FreeKiosk version": "FreeKiosk-versie",
-    "Screen": "Scherm",
-    "Reload": "Herladen"
+    "Screen on": "Scherm aan",
+    "screenHelp": "Zet het scherm van de tablet aan of uit",
+    "Reload page": "Pagina herladen",
+    "reloadHelp": "Laadt de pagina in FreeKiosk opnieuw; de tablet zelf start niet opnieuw op",
+    "Android version": "Android-versie",
+    "IP address": "IP-adres",
+    "Battery": "Batterij"
 }

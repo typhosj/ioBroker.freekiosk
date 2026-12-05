@@ -849,7 +849,7 @@ tests.integration(path.join(__dirname, '..'), {
             before(async () => (rest = await restServer()));
             after(() => rest.close());
 
-            it('switches the screen, reports offline and reads the version', async function () {
+            it('switches the screen, reports offline and shows the version in the details', async function () {
                 this.timeout(90_000);
                 const harness = getHarness();
                 const get = async id => (await getState(harness, id))?.val;
@@ -860,7 +860,8 @@ tests.integration(path.join(__dirname, '..'), {
                 await deviceManagerReady(harness);
                 await waitFor(() => get('freekiosk.0.hall.info.online'), true, 15_000);
                 const [card] = await loadDevices(harness);
-                expect(card.controls.map(c => c.id)).to.deep.equal(['version', 'screen', 'reload']);
+                expect(card.controls.map(c => c.id)).to.deep.equal(['screen', 'separator', 'reload']);
+                expect(card.hasDetails).to.equal(true);
                 expect(card.identifier).to.equal(`127.0.0.1:${rest.port}`);
 
                 let reply = await dm(harness, 'dm:deviceControl', {
@@ -872,8 +873,12 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(reply.result).to.include({ deviceId: 'hall', controlId: 'screen' });
                 expect(reply.result.state).to.include({ val: false, ack: true });
 
-                reply = await dm(harness, 'dm:deviceControlState', { deviceId: 'hall', controlId: 'version' });
-                expect(reply.result.state.val).to.equal(restStatus.data.device.version);
+                const details = await dm(harness, 'dm:deviceDetails', 'hall');
+                expect(details.schema.items.info_version.data).to.equal(restStatus.data.device.version);
+                expect(details.schema.items.battery_level).to.include({
+                    data: String(restStatus.data.battery.level),
+                    unit: '%',
+                });
 
                 await rest.close();
                 await waitFor(() => get('freekiosk.0.hall.info.online'), false, 15_000);
@@ -949,7 +954,7 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(await get('freekiosk.0.info.connection')).to.equal(false);
                 const cards = Object.fromEntries((await loadDevices(harness)).map(c => [c.id, c]));
                 expect(cards.failing.status.warning.en).to.match(/^Start failed: /);
-                expect(cards.failing.controls.map(c => c.id)).to.deep.equal(['version']);
+                expect(cards.failing.controls).to.deep.equal([]);
                 expect(cards.nulled.enabled).to.equal(true);
                 expect(cards.nulled.status).to.have.property('warning');
                 expect(cards.valid.status).not.to.have.property('warning');
