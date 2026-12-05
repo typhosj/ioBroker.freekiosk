@@ -1009,8 +1009,18 @@ tests.integration(path.join(__dirname, '..'), {
                 }
 
                 let reply = await dm(harness, 'dm:instanceAction', { actionId: 'add' });
-                reply = await answer(harness, reply, { name: 'Lobby', id: 'lobby', transport: 'mqtt', topicId: '' });
+                // Fields of the inactive transport with the wrong type are not stored as sent.
+                const lobbyForm = {
+                    name: 'Lobby',
+                    id: 'lobby',
+                    transport: 'mqtt',
+                    host: 5,
+                    port: { a: 1 },
+                    topicId: '',
+                };
+                reply = await answer(harness, reply, lobbyForm);
                 expect(reply.result).to.deep.equal({ refresh: true });
+                expect((await getObject(harness, 'freekiosk.0.lobby'))?.native).to.deep.equal(mqttNative('lobby'));
                 await waitFor(() => harness.hasLog(`MQTT broker listening on port ${mqttPort}`), true, 10_000);
 
                 const tablet = await mqtt.connectAsync(`mqtt://127.0.0.1:${mqttPort}`, {

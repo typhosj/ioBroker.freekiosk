@@ -77,13 +77,22 @@ function commandProblem(stateId: string, err: unknown): Problem {
  * @param id object ID segment, the default topic ID
  * @param form transport, host, port and topic ID as entered
  * @param enabled whether the tablet runs
+ * @param storedPort port kept when the form sends no number and the transport is not REST
  */
-function formNative(id: string, form: Record<string, unknown>, enabled: boolean): Record<string, unknown> {
+function formNative(
+    id: string,
+    form: Record<string, unknown>,
+    enabled: boolean,
+    storedPort: unknown = 8080,
+): Record<string, unknown> {
+    // REST: validateDevice reports a wrong port. Otherwise the port only waits for a switch back to REST.
+    const fallback = typeof storedPort === 'number' && Number.isFinite(storedPort) ? storedPort : 8080;
+    const formPort = typeof form.port === 'number' && Number.isFinite(form.port) ? form.port : fallback;
     return {
         enabled,
         transport: form.transport,
         host: typeof form.host === 'string' ? form.host.trim() : '',
-        port: form.port,
+        port: form.transport === 'rest' ? form.port : formPort,
         topicId: normalizeTopicId((typeof form.topicId === 'string' && form.topicId.trim()) || id),
     };
 }
@@ -655,6 +664,10 @@ class Freekiosk extends utils.Adapter implements TabletHost {
                 }
                 await this.broker.publish(device.topicId, command.mqtt.entity, command.mqtt.payload);
             }
+            // Stopped or deleted during the request: no acknowledgement for a tablet that no longer runs.
+            if (this.inactive(tablet)) {
+                return problem('problemNotRunning');
+            }
             await this.setStateAsync(id, command.ackValue, true);
             this.log.debug(`${device.name}: ${stateId} sent`);
             return await this.stateOf(id);
@@ -794,7 +807,11 @@ class Freekiosk extends utils.Adapter implements TabletHost {
                 return problem('problemNotFound', id);
             }
             const enabled = isEnabled(stored.native);
-            const candidate = { id, name: cleanName(name, id, this.language), native: formNative(id, native, enabled) };
+            const candidate = {
+                id,
+                name: cleanName(name, id, this.language),
+                native: formNative(id, native, enabled, isObject(stored.native) ? stored.native.port : undefined),
+            };
             const refused = checkAction(
                 candidate,
                 entries.filter(e => e !== stored),
