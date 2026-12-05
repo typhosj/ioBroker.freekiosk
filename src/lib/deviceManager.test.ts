@@ -136,7 +136,6 @@ function restView(over: Partial<TabletView> = {}): TabletView {
         name: 'Hall',
         native: restNative,
         enabled: true,
-        running: true,
         device: { id: 'hall', name: 'Hall', transport: 'rest', host: '192.168.1.50', port: 8080 },
         ...over,
     };
@@ -148,7 +147,6 @@ function mqttView(): TabletView {
         name: 'Kitchen',
         native: { enabled: true, transport: 'mqtt', host: '', port: 8080, topicId: 'kitchen' },
         enabled: true,
-        running: true,
         device: { id: 'kitchen', name: 'Kitchen', transport: 'mqtt', topicId: 'kitchen' },
     };
 }
@@ -360,7 +358,7 @@ describe('device manager: edit', () => {
 describe('device manager: enable, disable, delete', () => {
     for (const p of [problem('problemDuplicateTopic', 'kitchen'), problem('problemMqttLogin')]) {
         it(`shows a refused enable (${p.key})`, async () => {
-            const { host, dm } = setup([{ ...mqttView(), enabled: false, running: false }]);
+            const { host, dm } = setup([{ ...mqttView(), enabled: false }]);
             host.replies.setTabletEnabled = [p];
             const { ctx, shown } = fakeContext([]);
             expect(await runAction(dm, 'kitchen', ACTIONS.ENABLE_DISABLE, ctx)).to.deep.equal({ refresh: 'none' });
@@ -430,7 +428,7 @@ describe('device manager: cards', () => {
     });
 
     it('counts the tablets and mirrors enabled', async () => {
-        const { dm } = setup([restView(), { ...mqttView(), enabled: false, running: false }]);
+        const { dm } = setup([restView(), { ...mqttView(), enabled: false }]);
         let total = -1;
         const out: DeviceInfo<string>[] = [];
         await dm.loadDevices({ addDevice: d => void out.push(d), setTotalDevices: n => (total = n) });
@@ -438,15 +436,15 @@ describe('device manager: cards', () => {
         expect(out.map(c => c.enabled)).to.deep.equal([true, false]);
     });
 
-    it('has switches, sliders and reload while running, no controls when stopped', async () => {
-        const { host, dm } = setup([restView(), { ...mqttView(), running: false }]);
+    it('has switches, sliders and reload when enabled, no controls when disabled', async () => {
+        const { host, dm } = setup([restView(), { ...mqttView(), enabled: false }]);
         host.states['hall.screen.on'] = state(true);
         // The last command says off, the tablet reports the screensaver showing: the switch follows the tablet
         host.states['hall.screen.screensaver'] = state(false);
         host.states['hall.screen.screensaverActive'] = state(true);
         host.states['hall.audio.volume'] = state(40);
-        const [running, stopped] = await cards(dm);
-        expect(running.controls?.map(c => c.id)).to.deep.equal([
+        const [enabled, disabled] = await cards(dm);
+        expect(enabled.controls?.map(c => c.id)).to.deep.equal([
             'screen',
             'screensaver',
             'brightness',
@@ -454,21 +452,21 @@ describe('device manager: cards', () => {
             'separator',
             'reload',
         ]);
-        expect(running.controls?.[0]).to.deep.include({
+        expect(enabled.controls?.[0]).to.deep.include({
             type: 'switch',
             label: I18n.getTranslatedObject('Screen on'),
             description: I18n.getTranslatedObject('screenHelp'),
             stateId: 'freekiosk.0.hall.screen.on',
             state: state(true),
         });
-        expect(running.controls?.[1]).to.deep.include({
+        expect(enabled.controls?.[1]).to.deep.include({
             type: 'switch',
             label: I18n.getTranslatedObject('Screensaver on'),
             description: I18n.getTranslatedObject('screensaverHelp'),
             stateId: 'freekiosk.0.hall.screen.screensaverActive',
             state: state(true),
         });
-        expect(running.controls?.[2]).to.deep.include({
+        expect(enabled.controls?.[2]).to.deep.include({
             type: 'slider',
             label: I18n.getTranslatedObject('Brightness'),
             stateId: 'freekiosk.0.hall.screen.brightness',
@@ -478,25 +476,36 @@ describe('device manager: cards', () => {
             step: 1,
             unit: '%',
         });
-        expect(running.controls?.[3]).to.deep.include({
+        expect(enabled.controls?.[3]).to.deep.include({
             type: 'slider',
             label: I18n.getTranslatedObject('Volume'),
             stateId: 'freekiosk.0.hall.audio.volume',
             state: state(40),
         });
-        expect(running.controls?.[4]).to.include({ type: 'divider' });
-        expect(running.controls?.[5]).to.deep.include({
+        expect(enabled.controls?.[4]).to.include({ type: 'divider' });
+        expect(enabled.controls?.[5]).to.deep.include({
             type: 'button',
             label: I18n.getTranslatedObject('Reload page'),
             description: I18n.getTranslatedObject('reloadHelp'),
             variant: 'outlined',
         });
-        expect(stopped.controls).to.deep.equal([]);
-        expect([running.hasDetails, stopped.hasDetails]).to.deep.equal([true, true]);
+        expect(disabled.controls).to.deep.equal([]);
+        expect([enabled.hasDetails, disabled.hasDetails]).to.deep.equal([true, true]);
+    });
+
+    it('keeps the controls of a tablet that has not started yet or failed to start', async () => {
+        // A card loaded during the instance start is not loaded again when the tablet starts.
+        const failed = { ...mqttView(), problem: problem('problemStartFailed', 'boom') };
+        const broken = restView({ id: 'broken', device: undefined, problem: problem('problemHost') });
+        const { dm } = setup([restView(), failed, broken]);
+        const [notStarted, failedCard, brokenCard] = await cards(dm);
+        expect(notStarted.controls).to.have.length(6);
+        expect(failedCard.controls).to.have.length(6);
+        expect(brokenCard.controls).to.deep.equal([]);
     });
 
     it('binds status, model and manufacturer, and offers enable/disable, edit and delete', async () => {
-        const { dm } = setup([{ ...restView(), enabled: false, running: false }]);
+        const { dm } = setup([{ ...restView(), enabled: false }]);
         const [card] = await cards(dm);
         expect(card.status).to.deep.equal({
             connection: {

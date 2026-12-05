@@ -977,7 +977,8 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(await get('freekiosk.0.info.connection')).to.equal(false);
                 const cards = Object.fromEntries((await loadDevices(harness)).map(c => [c.id, c]));
                 expect(cards.failing.status.warning.en).to.match(/^Start failed: /);
-                expect(cards.failing.controls).to.deep.equal([]);
+                expect(cards.failing.controls).to.have.length(6);
+                expect(cards.nulled.controls).to.deep.equal([]);
                 expect(cards.nulled.enabled).to.equal(true);
                 expect(cards.nulled.status).to.have.property('warning');
                 expect(cards.valid.status).not.to.have.property('warning');

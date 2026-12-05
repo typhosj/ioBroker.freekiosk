@@ -745,7 +745,6 @@ class Freekiosk extends utils.Adapter implements TabletHost {
                 name,
                 native: isObject(native) ? native : {},
                 enabled: isEnabled(native),
-                running: tablet !== undefined,
             };
             if ('device' in r) {
                 view.device = r.device;

@@ -30,8 +30,6 @@ export interface TabletView {
     native: Record<string, unknown>;
     /** Whether the tablet is switched on */
     enabled: boolean;
-    /** Registered in `tablets` */
-    running: boolean;
     /** Valid configuration of the active transport */
     device?: DeviceConfig;
     /** Configuration error, refused start, failed start, or broker problem (running MQTT) */
@@ -252,10 +250,12 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
 
     private async card(v: TabletView, actions: DeviceAction<string>[]): Promise<DeviceInfo<string>> {
         const base = `${this.adapter.namespace}.${v.id}`;
-        // Only commands: a stopped tablet takes none, so its card has no control button. Read-only facts
-        // go to the details dialog, where they get a table layout.
+        // Only commands; read-only facts go to the details dialog, where they get a table layout. Not
+        // bound to whether the tablet runs yet: dm-gui does not reload the cards when it starts, so a
+        // card loaded during the instance start would keep its controls hidden. A command to a tablet
+        // that does not run answers why.
         const controls: DeviceControl<string>[] = [];
-        if (v.running) {
+        if (v.enabled && v.device) {
             controls.push(
                 {
                     id: 'screen',
