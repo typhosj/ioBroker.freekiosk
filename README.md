@@ -97,6 +97,7 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
 -->
 ### **WORK IN PROGRESS**
 * (typhosj) Objects with custom settings such as history are no longer deleted: a tablet removed from the device table keeps its objects, and a tablet switched to REST keeps its MQTT-only states, until the custom settings are removed
+* (@GermanBluefox) The port of the MQTT broker is reported to js-controller 8, which warns when a port is used twice
 
 ### 0.1.0 (2026-11-05)
 * (typhosj) MQTT: an empty image from the tablet no longer replaces the last stored image

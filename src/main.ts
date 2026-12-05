@@ -7,6 +7,7 @@ import { Poller } from './lib/poller';
 import { fetchImage, fetchStatus, HttpError, sendRest, type RestTarget } from './lib/rest';
 import { latestOnly } from './lib/latest';
 import { mapStatus } from './lib/status';
+import { registerUsedResource } from './lib/usedResources';
 
 interface Tablet {
     config: DeviceConfig;
@@ -342,6 +343,7 @@ class Freekiosk extends utils.Adapter {
             }
             this.broker = broker;
             this.log.info(`MQTT broker listening on port ${config.mqttPort}`);
+            void registerUsedResource(this, 'tcpPort', { port: config.mqttPort });
         } catch (err) {
             this.log.error(
                 `MQTT broker could not start on port ${config.mqttPort}: ${describeError(err)}. MQTT tablets stay offline; check the port in the instance settings.`,
