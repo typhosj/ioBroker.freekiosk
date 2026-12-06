@@ -115,7 +115,7 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 0.2.0 (2026-12-06)
 * (typhosj) (breaking) Tablets are now added, edited and deleted in the Device Manager (tab "Tablets" and admin sidebar) instead of the table in the instance settings; changes apply at once without a restart (issue #5). The first start migrates the table to device objects. Requires admin 7.8.21 or newer. After a downgrade to 0.1.x, re-enter the tablets before saving the settings.
 * (typhosj) `info.connection` is true only while at least one tablet is enabled, every enabled tablet runs and every running tablet is online.
 * (typhosj) The MQTT broker starts with the first MQTT tablet and is tried again when an MQTT tablet is added, edited or enabled.
@@ -141,6 +141,10 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
 * (typhosj) REST: a host with an IPv6 zone (such as `%wlan0`) is rejected, because no URL can be built from it
 * (typhosj) The objects and images of a tablet whose row was deleted from the device table are deleted at the next start
 * (typhosj) REST: a tablet that answers 401 while no API key is set is logged as "requires an API key"; error messages keep the HTTP status even when the tablet's error answer is too large
+
+
+### 0.0.1 (2026-11-03)
+* (typhosj) Initial release: REST and MQTT tablets, status, commands, screenshots, camera photos, motion detection
 
 Older changes: [CHANGELOG_OLD.md](CHANGELOG_OLD.md)
 
