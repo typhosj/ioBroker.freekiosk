@@ -13,29 +13,26 @@ interface ResourceAdapter {
  *
  * @param adapter the adapter instance
  * @param type the resource type
- * @param data the resource, e.g. { port: 8080, bind: '0.0.0.0' } or { port: '/dev/ttyUSB0' }
- * @returns true if js-controller registered it
+ * @param data the resource, e.g. { port: 8080, bind: '0.0.0.0' }
  */
 export async function registerUsedResource(
     adapter: ioBroker.Adapter,
-    type: 'tcpPort' | 'udpPort' | 'serialPort',
+    type: 'tcpPort',
     data: Record<string, string | number>,
-): Promise<boolean> {
+): Promise<void> {
     const resourceAdapter = adapter as unknown as ResourceAdapter;
     if (
         typeof resourceAdapter.registerUsedResource !== 'function' ||
         typeof resourceAdapter.supportsFeature !== 'function' ||
         !resourceAdapter.supportsFeature.call(adapter, USED_RESOURCES_FEATURE)
     ) {
-        return false;
+        return;
     }
     try {
         await resourceAdapter.registerUsedResource.call(adapter, type, data);
-        return true;
     } catch (err) {
         adapter.log.warn(
             `Cannot report the used ${type} ${JSON.stringify(data)} to js-controller: ${(err as Error).message}`,
         );
-        return false;
     }
 }

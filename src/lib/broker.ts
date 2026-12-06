@@ -3,13 +3,22 @@ import type { EventEmitter } from 'node:events';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { Aedes, type AedesPublishPacket, type Client } from 'aedes';
 import type { ImageKind } from './commands';
-import { normalizeTopicId } from './config';
+import { normalizeTopicId, printable } from './config';
 
 export const STATE_MAX_BYTES = 64 * 1024;
 export const MQTT_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 
 /** Bytes a connection may send before its login succeeded. */
 export const PRELOGIN_MAX_BYTES = 64 * 1024;
+
+/**
+ * Connections one address may hold before their login succeeded. Below the five spare connections
+ * (`maxConnections`), so one host on the LAN cannot lock the tablets out with idle sockets.
+ */
+export const PRELOGIN_PER_ADDRESS = 4;
+
+/** A connection that sent no CONNECT within this time is closed (aedes waits 30 s by default). */
+export const CONNECT_TIMEOUT_MS = 10_000;
 
 /** Distinct unknown topic ids, or refused addresses, reported before further ones are ignored silently. */
 const UNKNOWN_MAX = 100;
@@ -73,6 +82,10 @@ export function parseTopic(
         return undefined;
     }
     const level = rest.slice(0, slash);
+    // A wildcard in a subscription would match a topic ID such as "_", the normal form of "+".
+    if (/[+#]/.test(level)) {
+        return undefined;
+    }
     return { topicId: normalizeTopicId(level), level, suffix: rest.slice(slash + 1) };
 }
 
@@ -83,15 +96,6 @@ export function parseTopic(
  */
 function digest(value: string | Buffer): Buffer {
     return createHash('sha256').update(value).digest();
-}
-
-/**
- * Printable, bounded form of an untrusted topic id for log lines.
- *
- * @param text untrusted text
- */
-function printable(text: string): string {
-    return text.replace(/[^\x20-\x7e]/g, '?').slice(0, 64);
 }
 
 /**
@@ -122,7 +126,13 @@ export class Broker {
     private readonly lastOnline = new Map<string, boolean>();
     private readonly reported = new Set<string>();
     private readonly unknownSeen = new Set<string>();
+    /** Last unbound client per unknown topic id; addTopic makes it reconnect so it announces itself again. */
+    private readonly unknownClient = new Map<string, Client>();
     private readonly refusedSeen = new Set<string>();
+    /** Connections without a successful login, per remote address */
+    private readonly waiting = new Map<string, number>();
+    /** Address of each connection counted in `waiting`, as read when it connected */
+    private readonly waitingSockets = new Map<Socket, string>();
     private readonly known: Set<string>;
     private readonly userHash: Buffer;
     private readonly passwordHash: Buffer;
@@ -137,6 +147,7 @@ export class Broker {
         this.known = new Set(opts.topicIds);
         this.userHash = digest(opts.user);
         this.passwordHash = digest(opts.password);
+        this.fitConnections();
 
         aedes.authenticate = (client, username, password, done) => {
             const userOk = timingSafeEqual(digest(username ?? ''), this.userHash);
@@ -145,6 +156,7 @@ export class Broker {
             const conn = client.conn as Socket;
             if (ok) {
                 conn.off('readable', preLoginGuard);
+                this.loggedIn(conn);
             } else {
                 const address = conn.remoteAddress ?? 'unknown address';
                 if (!this.refusedSeen.has(address) && this.refusedSeen.size < UNKNOWN_MAX) {
@@ -177,6 +189,12 @@ export class Broker {
                 if (!this.unknownSeen.has(name) && this.unknownSeen.size < UNKNOWN_MAX) {
                     this.unknownSeen.add(name);
                     this.events.unknownTablet(name);
+                }
+                if (
+                    !this.boundTo.has(client) &&
+                    (this.unknownClient.has(parsed.topicId) || this.unknownClient.size < UNKNOWN_MAX)
+                ) {
+                    this.unknownClient.set(parsed.topicId, client);
                 }
                 done(null);
                 return;
@@ -212,6 +230,11 @@ export class Broker {
         // aedes is an EventEmitter whose typings omit 'error'; without a listener it would crash the adapter.
         (aedes as EventEmitter).on('error', (err: Error) => events.error(err));
         aedes.on('clientDisconnect', (client: Client) => {
+            for (const [unknown, c] of this.unknownClient) {
+                if (c === client) {
+                    this.unknownClient.delete(unknown);
+                }
+            }
             const topicId = this.boundTo.get(client);
             if (topicId !== undefined && this.owner.get(topicId) === client) {
                 this.owner.delete(topicId);
@@ -228,18 +251,22 @@ export class Broker {
      * @param events callbacks for tablet traffic
      */
     static async start(opts: BrokerOptions, events: BrokerEvents): Promise<Broker> {
-        const aedes = await Aedes.createBroker();
+        const aedes = await Aedes.createBroker({ connectTimeout: CONNECT_TIMEOUT_MS });
         // aedes.close() ends only clients that sent CONNECT; close() destroys the rest itself.
         const sockets = new Set<Socket>();
-        const server = createServer(socket => {
+        const server = createServer();
+        const broker = new Broker(aedes, server, sockets, opts, events);
+        server.on('connection', (socket: Socket) => {
+            if (!broker.admit(socket)) {
+                socket.destroy();
+                return;
+            }
             sockets.add(socket);
             socket.once('close', () => sockets.delete(socket));
             // Registered before aedes' own listener, so the guard sees each chunk first.
             socket.on('readable', preLoginGuard);
             aedes.handle(socket);
         });
-        server.maxConnections = opts.topicIds.length + 5;
-        const broker = new Broker(aedes, server, sockets, opts, events);
         try {
             await new Promise<void>((resolve, reject) => {
                 server.once('error', reject);
@@ -301,6 +328,43 @@ export class Broker {
         });
     }
 
+    /**
+     * Accepts a tablet topic ID from now on. A client that already used it while it was unknown is
+     * closed: FreeKiosk announces its availability and subscribes to commands only on connect, and both
+     * went nowhere while the topic ID was unknown.
+     *
+     * @param topicId tablet topic id in normal form
+     */
+    addTopic(topicId: string): void {
+        this.known.add(topicId);
+        this.fitConnections();
+        const client = this.unknownClient.get(topicId);
+        this.unknownClient.delete(topicId);
+        if (client && !this.boundTo.has(client)) {
+            client.close();
+        }
+    }
+
+    /**
+     * Forgets a tablet topic ID: its client is disconnected, its reports may come again.
+     *
+     * @param topicId tablet topic id in normal form
+     */
+    removeTopic(topicId: string): void {
+        this.known.delete(topicId);
+        this.fitConnections();
+        const owner = this.owner.get(topicId);
+        this.owner.delete(topicId);
+        this.availability.delete(topicId);
+        this.lastOnline.delete(topicId);
+        for (const key of [...this.reported]) {
+            if (key.endsWith(`:${topicId}`)) {
+                this.reported.delete(key);
+            }
+        }
+        owner?.close();
+    }
+
     /** Stops the broker and drops all clients. */
     async close(): Promise<void> {
         await new Promise<void>(resolve => this.aedes.close(() => resolve()));
@@ -308,6 +372,48 @@ export class Broker {
             socket.destroy();
         }
         await new Promise<void>(resolve => this.server.close(() => resolve()));
+    }
+
+    /**
+     * Counts a new connection against its address; false when the address holds too many without login.
+     * Known limit: several hosts together can still fill the spare connections.
+     *
+     * @param socket the new connection
+     */
+    private admit(socket: Socket): boolean {
+        const address = socket.remoteAddress ?? '';
+        const count = this.waiting.get(address) ?? 0;
+        if (count >= PRELOGIN_PER_ADDRESS) {
+            return false;
+        }
+        this.waiting.set(address, count + 1);
+        this.waitingSockets.set(socket, address);
+        socket.once('close', () => this.loggedIn(socket));
+        return true;
+    }
+
+    /**
+     * Stops counting a connection against its address: its login succeeded or it closed.
+     *
+     * @param socket the connection
+     */
+    private loggedIn(socket: Socket): void {
+        const address = this.waitingSockets.get(socket);
+        if (address === undefined) {
+            return;
+        }
+        this.waitingSockets.delete(socket);
+        const count = (this.waiting.get(address) ?? 1) - 1;
+        if (count > 0) {
+            this.waiting.set(address, count);
+        } else {
+            this.waiting.delete(address);
+        }
+    }
+
+    /** One connection per known tablet and five spare ones, for reconnects and unknown tablets. */
+    private fitConnections(): void {
+        this.server.maxConnections = this.known.size + 5;
     }
 
     private commandFilter(client: Client): string | undefined {

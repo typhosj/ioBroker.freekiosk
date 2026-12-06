@@ -1,8 +1,15 @@
 import { expect } from 'chai';
 import type { EventEmitter } from 'node:events';
-import { connect } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import { connectAsync, type IClientOptions, type MqttClient } from 'mqtt';
-import { Broker, parseTopic, STATE_MAX_BYTES, type BrokerEvents } from './broker';
+import {
+    Broker,
+    CONNECT_TIMEOUT_MS,
+    parseTopic,
+    PRELOGIN_PER_ADDRESS,
+    STATE_MAX_BYTES,
+    type BrokerEvents,
+} from './broker';
 
 type Call = [string, ...unknown[]];
 
@@ -65,6 +72,9 @@ describe('parseTopic', () => {
             'freekiosk/lobby/',
             'other/lobby/state',
             'freekiosklobby/state',
+            'freekiosk/+/set/#',
+            'freekiosk/#/state',
+            'freekiosk/a+b/state',
         ]) {
             expect(parseTopic('freekiosk', topic), topic).to.equal(undefined);
         }
@@ -357,7 +367,163 @@ describe('Broker', () => {
         expect(code).to.equal('EADDRINUSE');
     });
 
+    it('refuses a subscription with a wildcard in place of the topic id', async () => {
+        await broker.close();
+        // "_" is the normal form of "+", so the level would otherwise bind to this tablet.
+        broker = await Broker.start(
+            { port: 0, baseTopic: 'freekiosk', user: 'iob', password: 'secret', topicIds: ['_', 'kitchen'] },
+            rec.events,
+        );
+        const client = await tablet();
+        for (const topic of ['freekiosk/+/set/#', 'freekiosk/#']) {
+            expect(await rejection(client.subscribeAsync(topic)), topic).to.contain('Subscribe error');
+        }
+        // The client is bound to nothing and can still take its own topic id.
+        await client.publishAsync('freekiosk/kitchen/availability', 'online');
+        await until(() => broker.isOnline('kitchen'));
+        expect(broker.isOnline('_')).to.equal(false);
+    });
+
+    it('closes a connection that sends no CONNECT in time', () => {
+        expect((aedesOf(broker) as unknown as { connectTimeout: number }).connectTimeout).to.equal(CONNECT_TIMEOUT_MS);
+    });
+
+    it('accepts at most four connections without login per address', async () => {
+        const idle: Socket[] = [];
+        const open = async (): Promise<{ socket: Socket; closed: () => boolean }> => {
+            const socket = connect(broker.port, '127.0.0.1');
+            socket.on('error', () => undefined);
+            let closed = false;
+            socket.on('close', () => (closed = true));
+            await new Promise<void>(resolve => socket.once('connect', resolve));
+            return { socket, closed: () => closed };
+        };
+        try {
+            for (let i = 0; i < PRELOGIN_PER_ADDRESS; i++) {
+                idle.push((await open()).socket);
+            }
+            const fifth = await open();
+            idle.push(fifth.socket);
+            await until(fifth.closed, 1500);
+
+            // A closed idle connection frees its place; a successful login frees it as well.
+            idle[0].destroy();
+            await until(() => {
+                const sockets = (broker as unknown as { waiting: Map<string, number> }).waiting;
+                return [...sockets.values()].every(n => n < PRELOGIN_PER_ADDRESS);
+            });
+            await tablet();
+            const again = await open();
+            idle.push(again.socket);
+            await new Promise(resolve => setTimeout(resolve, 300));
+            expect(again.closed()).to.equal(false);
+        } finally {
+            for (const socket of idle) {
+                socket.destroy();
+            }
+        }
+    });
+
     it('refuses to publish to an offline tablet', async () => {
         expect(await rejection(broker.publish('hall', 'reload', 'PRESS'))).to.contain('not connected');
+    });
+
+    describe('topic ids at runtime', () => {
+        const maxConnections = (): number =>
+            (broker as unknown as { server: { maxConnections: number } }).server.maxConnections;
+
+        async function restart(topicIds: string[]): Promise<void> {
+            await broker.close();
+            broker = await Broker.start(
+                { port: 0, baseTopic: 'freekiosk', user: 'iob', password: 'secret', topicIds },
+                rec.events,
+            );
+        }
+
+        it('accepts a topic id added while running', async () => {
+            await restart([]);
+            expect(maxConnections()).to.equal(5);
+            const before = await tablet();
+            await before.publishAsync('freekiosk/lobby/state', '{}');
+            await until(() => rec.calls.some(c => c[0] === 'unknownTablet'));
+            expect(rec.calls).to.deep.include(['unknownTablet', 'lobby']);
+            broker.addTopic('lobby');
+            expect(maxConnections()).to.equal(6);
+            const client = await tablet();
+            await client.publishAsync('freekiosk/lobby/availability', 'online');
+            await client.publishAsync('freekiosk/lobby/state', '{"a":1}');
+            await until(() => rec.calls.some(c => c[0] === 'status'));
+            expect(rec.calls).to.deep.include(['online', 'lobby', true]);
+            expect(rec.calls).to.deep.include(['status', 'lobby', { a: 1 }]);
+        });
+
+        it('makes a client that announced itself under an unknown topic id reconnect once it is added', async () => {
+            await restart([]);
+            // FreeKiosk sends its availability once per connect, and the broker strips retain.
+            const client = await tablet({ clientId: 'freekiosk_lobby', reconnectPeriod: 50 });
+            const announce = (): void => void client.publish('freekiosk/lobby/availability', 'online');
+            client.on('connect', announce);
+            announce();
+            await client.publishAsync('freekiosk/lobby/state', '{"a":1}');
+            await until(() => rec.calls.some(c => c[0] === 'unknownTablet'));
+            broker.addTopic('lobby');
+            await until(() => broker.isOnline('lobby'));
+            expect(rec.calls).to.deep.include(['online', 'lobby', true]);
+        });
+
+        it('leaves a client bound to a known topic id connected when another topic id it used is added', async () => {
+            await restart(['kitchen']);
+            const client = await tablet();
+            await client.publishAsync('freekiosk/kitchen/availability', 'online');
+            await client.publishAsync('freekiosk/garage/state', '{}');
+            await until(() => broker.isOnline('kitchen') && rec.calls.some(c => c[0] === 'unknownTablet'));
+            broker.addTopic('garage');
+            await new Promise(resolve => setTimeout(resolve, 200));
+            expect(client.connected).to.equal(true);
+            expect(broker.isOnline('kitchen')).to.equal(true);
+        });
+
+        it('forgets a topic id removed while running', async () => {
+            await restart(['lobby']);
+            expect(maxConnections()).to.equal(6);
+            const client = await tablet();
+            await client.subscribeAsync('freekiosk/lobby/set/#');
+            await client.publishAsync('freekiosk/lobby/availability', 'online');
+            await until(() => broker.isOnline('lobby'));
+            broker.removeTopic('lobby');
+            await until(() => !client.connected);
+            expect(maxConnections()).to.equal(5);
+            expect(rec.calls.filter(c => c[0] === 'online')).to.deep.equal([['online', 'lobby', true]]);
+            expect(broker.isOnline('lobby')).to.equal(false);
+            expect(await rejection(broker.publish('lobby', 'screen', 'OFF'))).to.contain('not connected');
+            const again = await tablet();
+            const granted = await again.subscribeAsync('freekiosk/lobby/set/#').catch((err: unknown) => {
+                const packet = (err as { packet?: { granted?: number[] } }).packet;
+                if (!packet?.granted) {
+                    throw err;
+                }
+                return packet.granted.map(qos => ({ qos }));
+            });
+            expect(granted.map(g => g.qos)).to.deep.equal([128]);
+            // A fresh spelling: the unknown report is once per name and 'lobby' was never reported.
+            await again.publishAsync('freekiosk/Lobby/state', '{}');
+            await until(() => rec.calls.some(c => c[0] === 'unknownTablet'));
+            expect(rec.calls).to.deep.include(['unknownTablet', 'Lobby']);
+            expect(rec.calls.filter(c => c[0] === 'status')).to.have.length(0);
+        });
+
+        it('reports a problem again after the topic id was removed and added', async () => {
+            await restart(['lobby']);
+            const big = 'x'.repeat(STATE_MAX_BYTES + 1);
+            const first = await tablet();
+            await first.publishAsync('freekiosk/lobby/state', big);
+            await until(() => rec.calls.filter(c => c[0] === 'dropped').length === 1);
+            broker.removeTopic('lobby');
+            broker.addTopic('lobby');
+            await until(() => !first.connected);
+            const second = await tablet();
+            await second.publishAsync('freekiosk/lobby/state', big);
+            await until(() => rec.calls.filter(c => c[0] === 'dropped').length === 2);
+        });
     });
 });

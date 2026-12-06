@@ -8,7 +8,7 @@ declare global {
             mqttPassword: string;
             restInterval: number;
             restApiKey: string;
-            devices: unknown[];
+            devices?: unknown;
         }
     }
 }
