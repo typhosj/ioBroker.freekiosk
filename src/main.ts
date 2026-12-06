@@ -174,6 +174,16 @@ class Freekiosk extends utils.Adapter implements TabletHost {
         for (const { id, name, native } of result.create) {
             await this.extendObjectAsync(id, { type: 'device', common: { name }, native });
         }
+        // A device object without a row and without stored settings was kept by 0.1.x (which wrote
+        // native {}) because of custom settings, and did not run. It stays off, so it neither logs a
+        // configuration error nor keeps info.connection false. One stored by this version keeps running.
+        const created = new Set(result.create.map(c => c.id));
+        for (const { id, native } of await this.loadEntries()) {
+            if (!created.has(id) && !(isObject(native) && typeof native.enabled === 'boolean')) {
+                await this.extendObjectAsync(id, { native: { enabled: false } });
+                this.log.info(`Tablet "${id}" was not in the device table; it stays disabled in the device manager`);
+            }
+        }
         for (const row of result.rejected) {
             // JSON keeps control characters in the name out of the log line.
             this.log.warn(

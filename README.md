@@ -46,7 +46,7 @@ Tablets are managed in the ioBroker Device Manager, which is the tab "Tablets" o
 * Changes on the cards apply at once and need no restart: an added or enabled tablet starts, a disabled or deleted one stops.
 * The tablet list needs a running instance. While the instance is stopped, the tab shows "instance is not active". The adapter runs fine without tablets and without a broker, so this only matters after a crash.
 * Delete removes the tablet's objects and stored images. If one of its states has custom settings such as history, the adapter deletes nothing and tells you which states block it (the first 10 and the number of further ones); remove the custom settings, then delete the tablet again. The same protection applies to the MQTT-only states that the adapter removes when a tablet is switched to REST.
-* A tablet whose stored settings are missing or invalid (for example an object kept after a failed deletion) is shown with its error on the card. Edit and delete still work; it does not run.
+* A tablet whose stored settings are missing or invalid (for example an object kept after a failed deletion, or one created by a script) is shown with its error on the card. Edit and delete still work; it does not run.
 
 The fields of a tablet:
 
@@ -60,7 +60,7 @@ While the MQTT tab is incomplete (port, base topic, user or password), an MQTT t
 
 ### Updating from 0.1.x
 
-The first start of this version converts the device table of the instance settings into device objects, one per row, and keeps the table's settings. Nothing is deleted. Rows without a usable object ID, rows whose object ID is used twice (regardless of case) and rows beyond the 50th are not converted: the log lists each of them as a warning with its name, transport, host, port and topic ID, so you can add them again in the Device Manager. After that the table no longer exists in the settings, and the JSON export of the instance settings no longer contains the tablets (an object backup does).
+The first start of this version converts the device table of the instance settings into device objects, one per row, and keeps the table's settings. Nothing is deleted. Rows without a usable object ID, rows whose object ID is used twice (regardless of case) and rows beyond the 50th are not converted: the log lists each of them as a warning with its name, transport, host, port and topic ID, so you can add them again in the Device Manager. A tablet that 0.1.x had removed from the table but kept because of custom settings such as history appears disabled, with the missing settings as its error; edit it to use it again, or delete it. After that the table no longer exists in the settings, and the JSON export of the instance settings no longer contains the tablets (an object backup does).
 
 If you go back to 0.1.x afterwards, that version finds no tablets and deletes nothing. But saving the 0.1.x instance settings stores an empty table, and the next 0.1.x start then deletes every tablet whose states have no custom settings. Re-enter the tablets with their old object IDs in the 0.1.x settings before you save them.
 
@@ -100,7 +100,7 @@ Each tablet is a device object named after its object ID.
 
 * Auto-brightness can be read but not switched yet.
 * FreeKiosk up to 2.1.0-beta.1 stops sending its status over MQTT after a reconnect to the broker ([RushB-fr/freekiosk#328](https://github.com/RushB-fr/freekiosk/issues/328)): the tablet stays online in ioBroker and still takes commands, but its states can stop updating. The fix is merged in FreeKiosk and ships with its next release. REST tablets are not affected.
-* The adapter restores the names, roles and units of its objects on every start, so a name changed in the object browser does not last. Custom settings such as history stay.
+* The adapter restores the names, roles and units of its states and channels on every start, so a name changed there in the object browser does not last. The name of the tablet itself (its device object) is yours and stays. Custom settings such as history stay.
 * One API key and one broker login are shared by all tablets.
 * No TLS for the broker.
 * The adapter reads a tablet's configuration at start and when you use the Device Manager. If you change or delete a tablet's device object in the object tree or with a script, the change takes effect at the next start of the instance; until then the tablet keeps running with the old values while its card shows the stored ones.

@@ -398,7 +398,9 @@ tests.integration(path.join(__dirname, '..'), {
                 expect((await getObject(harness, 'freekiosk.0.kitchen'))?.native.topicId).to.equal('kitchen_wall');
                 expect(await getObject(harness, 'freekiosk.0.Bad.ID')).to.equal(null);
                 expect(await getObject(harness, 'freekiosk.0.HALL')).to.equal(null);
-                expect((await getObject(harness, 'freekiosk.0.cellar'))?.native).to.deep.equal({});
+                // Not in the table, so 0.1.x did not run it: disabled, so it does not keep info.connection false.
+                expect((await getObject(harness, 'freekiosk.0.cellar'))?.native).to.deep.equal({ enabled: false });
+                expect(harness.hasLog('Tablet "cellar" was not in the device table', 'info')).to.equal(true);
                 // Only the table was written: the encrypted password is the same string as before.
                 expect((await instance()).native.mqttPassword).to.equal(password);
                 // The migration run starts no tablet; js-controller restarts the instance.
@@ -417,6 +419,7 @@ tests.integration(path.join(__dirname, '..'), {
                 const kept = await getObject(harness, 'freekiosk.0.cellar.info.online');
                 expect(kept?.common.custom).to.deep.equal({ 'history.0': { enabled: true } });
                 expect(await getObject(harness, 'freekiosk.0.cellar.info.transport')).to.equal(null);
+                expect(harness.hasLog('cellar: ', 'error')).to.equal(false);
             });
         });
 

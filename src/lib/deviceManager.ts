@@ -553,12 +553,7 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
 
     /**
      * An error answer for a control, in the system language: dm-gui shows a plain text there.
-     * translated() keeps "            return (await this.adapter.getStateAsync(`${id}.${stateId}`)) ?? failure(`${stateId} has no value`);
-        } catch (err) {
-            this.log.warn(`Device manager: reading ${stateId} failed: ${message(err)}`);
-            return failure(message(err));
-        }
-    }" and similar in an argument literal.
+     * translated() keeps "$&" and similar in an argument literal.
      *
      * @param p why it failed
      */
