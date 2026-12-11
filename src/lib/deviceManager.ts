@@ -286,8 +286,8 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
                 ? { warning: translated(v.problem) }
                 : {
                       connection: {
-                          stateId: `${base}.info.online`,
-                          mapping: { true: 'connected', false: 'disconnected' },
+                          stateId: `${base}.info.unreachable`,
+                          mapping: { true: 'disconnected', false: 'connected' },
                       },
                   },
             enabled: v.enabled,

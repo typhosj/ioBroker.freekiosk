@@ -76,7 +76,7 @@ Each tablet is a device object named after its object ID.
 
 | Channel | Content |
 |---|---|
-| `info` | online flag, last update, transport, FreeKiosk version, model, manufacturer, Android version, IP, device owner and kiosk mode |
+| `info` | `unreachable` (true while the tablet is offline), last update, transport, FreeKiosk version, model, manufacturer, Android version, IP, device owner and kiosk mode |
 | `battery` | level, charging, temperature |
 | `screen` | screen on/off, brightness, screensaver (active, and a switch that shows the last acknowledged command because FreeKiosk does not report the setting), auto-brightness (read only) |
 | `webview` | current URL (writable to navigate), loading, can go back, URL rotation |
@@ -115,6 +115,9 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+* (typhosj) (breaking) `info.online` is replaced by `info.unreachable` (role `indicator.maintenance.unreach`), so vis and iot recognize offline tablets (issue #10). The value is inverted: `true` means the tablet is offline. Adjust scripts and vis views that read `info.online`. The start deletes `info.online`; a state with custom settings such as history is kept until the custom settings are removed.
+
 ### 0.2.0 (2026-12-06)
 * (typhosj) (breaking) Tablets are now added, edited and deleted in the Device Manager (tab "Tablets" and admin sidebar) instead of the table in the instance settings; changes apply at once without a restart (issue #5). The first start migrates the table to device objects. Requires admin 7.8.21 or newer. After a downgrade to 0.1.x, re-enter the tablets before saving the settings.
 * (typhosj) `info.connection` is true only while at least one tablet is enabled, every enabled tablet runs and every running tablet is online.

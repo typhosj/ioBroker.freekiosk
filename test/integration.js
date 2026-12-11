@@ -48,7 +48,7 @@ function getObject(harness, id) {
 }
 
 /**
- * Creates a tablet as an earlier start left it: device, channel and one state.
+ * Creates a tablet as an earlier start left it: device, channel and its info.online state of 0.2.0.
  *
  * @param harness integration test harness
  * @param id object ID of the tablet
@@ -528,7 +528,7 @@ tests.integration(path.join(__dirname, '..'), {
                 const set = (id, val) => call(harness.states.setState.bind(harness.states), id, { val, ack: false });
 
                 await waitFor(() => get('freekiosk.0.hall.battery.level'), restStatus.data.battery.level, 15_000);
-                expect(await get('freekiosk.0.hall.info.online')).to.equal(true);
+                expect(await get('freekiosk.0.hall.info.unreachable')).to.equal(false);
                 const level = await call(
                     harness.objects.getObject.bind(harness.objects),
                     'freekiosk.0.hall.battery.level',
@@ -625,7 +625,7 @@ tests.integration(path.join(__dirname, '..'), {
                 } finally {
                     tablet.end(true);
                 }
-                await waitFor(() => get('freekiosk.0.kitchen.info.online'), false, 10_000);
+                await waitFor(() => get('freekiosk.0.kitchen.info.unreachable'), true, 10_000);
                 expect(await get('freekiosk.0.info.connection')).to.equal(false);
                 // Offline: dropped, not acknowledged.
                 await set('freekiosk.0.kitchen.screen.on', true);
@@ -718,7 +718,7 @@ tests.integration(path.join(__dirname, '..'), {
                 });
                 await restartAdapter(harness);
                 await deviceManagerReady(harness);
-                await waitFor(() => get('freekiosk.0.hall.info.online'), true, 15_000);
+                await waitFor(() => get('freekiosk.0.hall.info.unreachable'), false, 15_000);
                 let cards = await loadDevices(harness);
                 expect(cards.map(c => c.id).sort()).to.deep.equal(['cellar', 'ghost', 'hall']);
 
@@ -748,7 +748,7 @@ tests.integration(path.join(__dirname, '..'), {
                     await tablet.publishAsync('freekiosk/kitchen/state', JSON.stringify(mqttState), { qos: 1 });
                     await waitFor(() => get('freekiosk.0.hall.battery.level'), mqttState.battery.level, 10_000);
                     expect(await get('freekiosk.0.hall.sensors.motion')).to.equal(true);
-                    await waitFor(() => get('freekiosk.0.hall.info.online'), true, 5_000);
+                    await waitFor(() => get('freekiosk.0.hall.info.unreachable'), false, 5_000);
 
                     // Writable states now go to MQTT, not to the REST API.
                     await tablet.subscribeAsync('freekiosk/kitchen/set/#');
@@ -854,6 +854,37 @@ tests.integration(path.join(__dirname, '..'), {
             });
         });
 
+        suite('update from 0.2.0: info.online', getHarness => {
+            let rest;
+            before(async () => (rest = await restServer()));
+            after(() => rest.close());
+
+            it('deletes info.online, keeps it with custom settings and writes info.unreachable', async function () {
+                this.timeout(60_000);
+                const harness = getHarness();
+                const get = async id => (await getState(harness, id))?.val;
+                await configure(harness, {});
+                await createTablet(harness, 'plain');
+                await createTablet(harness, 'logged', { 'history.0': { enabled: true } });
+                await createDevice(harness, 'plain', 'Plain', restNative(rest.port));
+                await createDevice(harness, 'logged', 'Logged', restNative(rest.port));
+                await harness.startAdapterAndWait();
+
+                await waitFor(() => get('freekiosk.0.plain.info.unreachable'), false, 15_000);
+                await waitFor(() => get('freekiosk.0.logged.info.unreachable'), false, 15_000);
+                expect(await getObject(harness, 'freekiosk.0.plain.info.online')).to.equal(null);
+                const kept = await getObject(harness, 'freekiosk.0.logged.info.online');
+                expect(kept?.common.custom).to.deep.equal({ 'history.0': { enabled: true } });
+                expect(
+                    harness.hasLog(
+                        'freekiosk.0.logged.info.online is replaced by freekiosk.0.logged.info.unreachable',
+                        'warn',
+                    ),
+                ).to.equal(true);
+                expect(harness.hasLog('freekiosk.0.plain.info.online', 'warn')).to.equal(false);
+            });
+        });
+
         suite('Device Manager controls', getHarness => {
             let rest;
             before(async () => (rest = await restServer()));
@@ -868,7 +899,7 @@ tests.integration(path.join(__dirname, '..'), {
                 await harness.enableSendTo();
                 await harness.startAdapterAndWait();
                 await deviceManagerReady(harness);
-                await waitFor(() => get('freekiosk.0.hall.info.online'), true, 15_000);
+                await waitFor(() => get('freekiosk.0.hall.info.unreachable'), false, 15_000);
                 const [card] = await loadDevices(harness);
                 expect(card.controls.map(c => c.id)).to.deep.equal([
                     'screen',
@@ -914,7 +945,7 @@ tests.integration(path.join(__dirname, '..'), {
                 });
 
                 await rest.close();
-                await waitFor(() => get('freekiosk.0.hall.info.online'), false, 15_000);
+                await waitFor(() => get('freekiosk.0.hall.info.unreachable'), true, 15_000);
                 const before = rest.requests.length;
                 reply = await dm(harness, 'dm:deviceControl', { deviceId: 'hall', controlId: 'screen', state: true });
                 expect(reply.result.error.message).to.include('offline');
@@ -952,7 +983,7 @@ tests.integration(path.join(__dirname, '..'), {
                     harness.removeListener('stateChange', onState);
                 }
                 expect((await getObject(harness, 'freekiosk.0.slow'))?.native.enabled).to.equal(false);
-                expect((await getState(harness, 'freekiosk.0.slow.info.online'))?.val).to.equal(false);
+                expect((await getState(harness, 'freekiosk.0.slow.info.unreachable'))?.val).to.equal(true);
                 expect((await getState(harness, 'freekiosk.0.info.connection'))?.val).to.equal(false);
             });
         });
@@ -983,7 +1014,7 @@ tests.integration(path.join(__dirname, '..'), {
 
                 await waitFor(() => get('freekiosk.0.valid.battery.level'), restStatus.data.battery.level, 15_000);
                 await waitFor(() => harness.hasLog('Failing: Start failed', 'error'), true, 5_000);
-                expect(await get('freekiosk.0.valid.info.online')).to.equal(true);
+                expect(await get('freekiosk.0.valid.info.unreachable')).to.equal(false);
                 expect(await get('freekiosk.0.info.connection')).to.equal(false);
                 const cards = Object.fromEntries((await loadDevices(harness)).map(c => [c.id, c]));
                 expect(cards.failing.status.warning.en).to.match(/^Start failed: /);
@@ -1000,7 +1031,7 @@ tests.integration(path.join(__dirname, '..'), {
                 expect((await getObject(harness, 'freekiosk.0.nulled'))?.native).to.deep.equal({ enabled: false });
                 await waitFor(() => get('freekiosk.0.info.connection'), true, 5_000);
                 // The broken ones neither run nor block the valid one.
-                expect(await get('freekiosk.0.valid.info.online')).to.equal(true);
+                expect(await get('freekiosk.0.valid.info.unreachable')).to.equal(false);
             });
         });
 
@@ -1071,8 +1102,8 @@ tests.integration(path.join(__dirname, '..'), {
                     // The tablet registered while the port was busy is known to the broker as well.
                     await tablet.publishAsync('freekiosk/kitchen/availability', 'online', { qos: 1 });
                     await waitFor(
-                        async () => (await getState(harness, 'freekiosk.0.kitchen.info.online'))?.val,
-                        true,
+                        async () => (await getState(harness, 'freekiosk.0.kitchen.info.unreachable'))?.val,
+                        false,
                         10_000,
                     );
                 } finally {
@@ -1145,8 +1176,8 @@ tests.integration(path.join(__dirname, '..'), {
                 await harness.enableSendTo();
                 await harness.startAdapterAndWait();
                 await deviceManagerReady(harness);
-                await waitFor(() => get('freekiosk.0.cam1.info.online'), true, 15_000);
-                await waitFor(() => get('freekiosk.0.cam2.info.online'), true, 15_000);
+                await waitFor(() => get('freekiosk.0.cam1.info.unreachable'), false, 15_000);
+                await waitFor(() => get('freekiosk.0.cam2.info.unreachable'), false, 15_000);
                 await loadDevices(harness);
 
                 // Disabled while the screenshot download is open; the answer comes after the action returned.
@@ -1242,7 +1273,7 @@ tests.integration(path.join(__dirname, '..'), {
                     expect(reply.result).to.deep.equal({ refresh: 'none' });
 
                     // Running again with its objects created anew, and still counted by info.connection.
-                    await waitFor(() => get('freekiosk.0.hall.info.online'), true, 15_000);
+                    await waitFor(() => get('freekiosk.0.hall.info.unreachable'), false, 15_000);
                     await waitFor(() => get('freekiosk.0.info.connection'), true, 5_000);
                     const [card] = await loadDevices(harness);
                     expect(card.id).to.equal('hall');

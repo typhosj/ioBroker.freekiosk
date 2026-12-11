@@ -25,7 +25,7 @@ import {
 } from './lib/config';
 import { isObject } from './lib/guards';
 import { FreekioskDeviceManager, type TabletHost, type TabletView } from './lib/deviceManager';
-import { CHANNELS, hasCustom, mqttOnlyIds, statesFor, type StateDef } from './lib/objects';
+import { CHANNELS, REPLACED_STATES, hasCustom, mqttOnlyIds, statesFor, type StateDef } from './lib/objects';
 import { Poller } from './lib/poller';
 import { fetchImage, fetchStatus, HttpError, sendRest, type RestTarget } from './lib/rest';
 import { latestOnly } from './lib/latest';
@@ -371,7 +371,7 @@ class Freekiosk extends utils.Adapter implements TabletHost {
             const { config } = tablet;
             if (config.transport === 'mqtt') {
                 this.byTopic.delete(config.topicId);
-                // Disconnects the tablet without an online event; info.online is written below.
+                // Disconnects the tablet without an online event; info.unreachable is written below.
                 this.broker?.removeTopic(config.topicId);
             }
             this.tablets.delete(id);
@@ -379,7 +379,7 @@ class Freekiosk extends utils.Adapter implements TabletHost {
                 for (const def of commandStates(config.transport)) {
                     await this.unsubscribeStatesAsync(`${id}.${def.id}`);
                 }
-                await this.setStateAsync(`${id}.info.online`, false, true);
+                await this.writeOnline(id, false);
             } catch (err) {
                 // The objects may be gone already.
                 this.log.debug(`${config.name}: stop: ${describeError(err)}`);
@@ -419,21 +419,30 @@ class Freekiosk extends utils.Adapter implements TabletHost {
                 native: {},
             });
         }
+        const obsolete = new Map(
+            Object.entries(REPLACED_STATES).map(([id, by]) => [
+                id,
+                `is replaced by ${this.namespace}.${device.id}.${by}`,
+            ]),
+        );
         if (device.transport === 'rest') {
             for (const id of mqttOnlyIds()) {
-                const full = `${device.id}.${id}`;
-                const obj = await this.getObjectAsync(full);
-                if (hasCustom(obj)) {
-                    this.log.warn(
-                        `${device.name}: ${this.namespace}.${full} exists only for MQTT tablets but is kept because it has custom settings such as history. Remove the custom settings to have it deleted at the next start.`,
-                    );
-                } else if (obj) {
-                    await this.delObjectAsync(full);
-                }
+                obsolete.set(id, 'exists only for MQTT tablets');
+            }
+        }
+        for (const [id, reason] of obsolete) {
+            const full = `${device.id}.${id}`;
+            const obj = await this.getObjectAsync(full);
+            if (hasCustom(obj)) {
+                this.log.warn(
+                    `${device.name}: ${this.namespace}.${full} ${reason} but is kept because it has custom settings such as history. Remove the custom settings to have it deleted at the next start.`,
+                );
+            } else if (obj) {
+                await this.delObjectAsync(full);
             }
         }
         await this.setStateAsync(`${device.id}.info.transport`, device.transport, true);
-        await this.setStateAsync(`${device.id}.info.online`, false, true);
+        await this.writeOnline(device.id, false);
     }
 
     private target(device: RestDevice): RestTarget {
@@ -600,8 +609,18 @@ class Freekiosk extends utils.Adapter implements TabletHost {
             return;
         }
         tablet.online = online;
-        await this.setStateAsync(`${tablet.config.id}.info.online`, online, true);
+        await this.writeOnline(tablet.config.id, online);
         await this.updateConnection();
+    }
+
+    /**
+     * Writes info.unreachable, the inverse of the online flag.
+     *
+     * @param id object ID of the tablet
+     * @param online whether the tablet is reachable
+     */
+    private async writeOnline(id: string, online: boolean): Promise<void> {
+        await this.setStateAsync(`${id}.info.unreachable`, !online, true);
     }
 
     /**
@@ -995,7 +1014,7 @@ class Freekiosk extends utils.Adapter implements TabletHost {
     /** Writes every tablet and the instance connection offline. */
     private async markOffline(): Promise<void> {
         for (const tablet of this.tablets.values()) {
-            await this.setStateAsync(`${tablet.config.id}.info.online`, false, true);
+            await this.writeOnline(tablet.config.id, false);
         }
         await this.setStateAsync('info.connection', false, true);
     }

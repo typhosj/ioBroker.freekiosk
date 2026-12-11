@@ -61,7 +61,13 @@ const command = (id: string, name: string, role = 'text'): StateDef => ({
 });
 
 export const STATES: StateDef[] = [
-    { id: 'info.online', name: 'Tablet reachable', type: 'boolean', role: 'indicator.reachable', ...ro },
+    {
+        id: 'info.unreachable',
+        name: 'Tablet unreachable',
+        type: 'boolean',
+        role: 'indicator.maintenance.unreach',
+        ...ro,
+    },
     { id: 'info.lastUpdate', name: 'Last status received', type: 'number', role: 'date', unit: 'ms', ...ro },
     { id: 'info.transport', name: 'Transport', type: 'string', role: 'text', ...ro },
     {
@@ -370,6 +376,9 @@ export function statesFor(transport: Transport): StateDef[] {
 export function mqttOnlyIds(): string[] {
     return STATES.filter(s => s.mqttOnly).map(s => s.id);
 }
+
+/** States of earlier versions, removed at start, each with the ID of the state that replaces it. */
+export const REPLACED_STATES: Readonly<Record<string, string>> = { 'info.online': 'info.unreachable' };
 
 /**
  * True when the user configured custom settings (history, InfluxDB, SQL, ...) on the object.

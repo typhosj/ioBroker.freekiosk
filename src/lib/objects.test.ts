@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { CHANNELS, STATES, hasCustom, mqttOnlyIds, statesFor } from './objects';
+import { CHANNELS, REPLACED_STATES, STATES, hasCustom, mqttOnlyIds, statesFor } from './objects';
 
 describe('objects', () => {
     it('detects custom settings only when an entry is set', () => {
@@ -20,6 +20,17 @@ describe('objects', () => {
         ]) {
             expect(hasCustom(obj), JSON.stringify(obj)).to.equal(false);
         }
+    });
+
+    it('replaces info.online by info.unreachable, which every tablet has', () => {
+        expect(REPLACED_STATES).to.deep.equal({ 'info.online': 'info.unreachable' });
+        const rest = statesFor('rest');
+        expect(rest.map(s => s.id)).not.to.include('info.online');
+        expect(rest.find(s => s.id === 'info.unreachable')).to.include({
+            type: 'boolean',
+            role: 'indicator.maintenance.unreach',
+            write: false,
+        });
     });
 
     it('has unique ids inside known channels', () => {

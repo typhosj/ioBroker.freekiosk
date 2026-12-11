@@ -534,8 +534,8 @@ describe('device manager: cards', () => {
         const [card] = await cards(dm);
         expect(card.status).to.deep.equal({
             connection: {
-                stateId: 'freekiosk.0.hall.info.online',
-                mapping: { true: 'connected', false: 'disconnected' },
+                stateId: 'freekiosk.0.hall.info.unreachable',
+                mapping: { true: 'disconnected', false: 'connected' },
             },
         });
         expect(card.model).to.deep.equal({ stateId: 'freekiosk.0.hall.info.model' });
