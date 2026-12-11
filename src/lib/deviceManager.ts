@@ -258,6 +258,16 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
                     getStateHandler: () => this.current(v.id, 'screen.screensaverActive'),
                 },
                 await this.slider(v.id, 'brightness', 'screen.brightness', ui('Brightness')),
+                {
+                    id: 'autoBrightness',
+                    type: 'switch',
+                    label: ui('Auto brightness'),
+                    description: ui('autoBrightnessHelp'),
+                    stateId: `${base}.screen.autoBrightness`,
+                    state: (await this.adapter.getStateAsync(`${v.id}.screen.autoBrightness`)) ?? undefined,
+                    handler: (_id, _control, state: ControlState) => this.command(v.id, 'screen.autoBrightness', state),
+                    getStateHandler: () => this.current(v.id, 'screen.autoBrightness'),
+                },
                 await this.slider(v.id, 'volume', 'audio.volume', ui('Volume')),
                 { id: 'separator', type: 'divider', style: { margin: '8px 0' } },
                 {

@@ -67,5 +67,7 @@
     "Screensaver on": "Wygaszacz ekranu włączony",
     "screensaverHelp": "Włączony od razu pokazuje wygaszacz ekranu FreeKiosk i włącza jego automatyczny wygaszacz; wyłączony tylko kończy wyświetlany wygaszacz",
     "Brightness": "Jasność",
-    "Volume": "Głośność"
+    "Volume": "Głośność",
+    "Auto brightness": "Automatyczna jasność",
+    "autoBrightnessHelp": "Włączone: FreeKiosk ustawia jasność według czujnika światła. Wyłączenie przywraca jasność ustawioną ręcznie; przesunięcie suwaka jasności też ją wyłącza"
 }

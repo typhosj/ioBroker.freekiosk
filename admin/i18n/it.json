@@ -67,5 +67,7 @@
     "Screensaver on": "Salvaschermo attivo",
     "screensaverHelp": "Attivo mostra subito il salvaschermo di FreeKiosk e attiva il suo salvaschermo automatico; disattivo termina solo un salvaschermo visualizzato",
     "Brightness": "Luminosità",
-    "Volume": "Volume"
+    "Volume": "Volume",
+    "Auto brightness": "Luminosità automatica",
+    "autoBrightnessHelp": "Attivo: FreeKiosk regola la luminosità in base al sensore di luce. Disattivo torna alla luminosità impostata a mano; anche spostare il cursore della luminosità la disattiva"
 }

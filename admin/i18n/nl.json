@@ -67,5 +67,7 @@
     "Screensaver on": "Schermbeveiliging aan",
     "screensaverHelp": "Aan toont de schermbeveiliging van FreeKiosk meteen en zet de automatische schermbeveiliging aan; uit beëindigt alleen een schermbeveiliging die wordt getoond",
     "Brightness": "Helderheid",
-    "Volume": "Volume"
+    "Volume": "Volume",
+    "Auto brightness": "Automatische helderheid",
+    "autoBrightnessHelp": "Aan: FreeKiosk stelt de helderheid in op basis van de lichtsensor. Uit keert terug naar de handmatig ingestelde helderheid; ook de helderheidsschuif schakelt het uit"
 }

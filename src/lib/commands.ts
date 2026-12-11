@@ -51,6 +51,7 @@ const BUTTONS = new Map<string, { rest?: string; mqtt: string; image?: ImageKind
     ['commands.clearCache', { rest: '/api/clearCache', mqtt: 'clear_cache' }],
     ['commands.lock', { rest: '/api/lock', mqtt: 'lock' }],
     ['commands.restartUi', { rest: '/api/restart-ui', mqtt: 'restart_ui' }],
+    ['commands.openSettings', { rest: '/api/open-settings', mqtt: 'open_settings' }],
     ['commands.audioStop', { rest: '/api/audio/stop', mqtt: 'audio_stop' }],
     ['commands.audioBeep', { rest: '/api/audio/beep', mqtt: 'audio_beep' }],
     ['commands.rotationStart', { rest: '/api/rotation/start', mqtt: 'rotation_start' }],
@@ -72,6 +73,10 @@ const BUTTONS = new Map<string, { rest?: string; mqtt: string; image?: ImageKind
 const SWITCHES = new Map<string, { rest?: [on: string, off: string]; mqtt: string }>([
     ['screen.on', { rest: ['/api/screen/on', '/api/screen/off'], mqtt: 'screen' }],
     ['screen.screensaver', { rest: ['/api/screensaver/on', '/api/screensaver/off'], mqtt: 'screensaver' }],
+    [
+        'screen.autoBrightness',
+        { rest: ['/api/autoBrightness/enable', '/api/autoBrightness/disable'], mqtt: 'auto_brightness' },
+    ],
     ['sensors.motionAlwaysOn', { mqtt: 'motion_always_on' }],
     ['images.screenshotAuto', { mqtt: 'screenshot_auto' }],
     ['images.cameraAuto', { mqtt: 'camera_auto' }],

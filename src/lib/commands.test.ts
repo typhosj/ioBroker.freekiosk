@@ -77,6 +77,34 @@ describe('commands', () => {
         error('screen.on', 1);
     });
 
+    it('switches auto-brightness on both transports, only with a boolean', () => {
+        expect(ok('screen.autoBrightness', true)).to.deep.equal({
+            rest: { method: 'POST', path: '/api/autoBrightness/enable' },
+            mqtt: { entity: 'auto_brightness', payload: 'ON' },
+            ackValue: true,
+        });
+        expect(ok('screen.autoBrightness', false)).to.deep.equal({
+            rest: { method: 'POST', path: '/api/autoBrightness/disable' },
+            mqtt: { entity: 'auto_brightness', payload: 'OFF' },
+            ackValue: false,
+        });
+        for (const value of ['ON', 1, 0, null, undefined]) {
+            error('screen.autoBrightness', value);
+        }
+    });
+
+    it('opens the settings PIN screen, only on true', () => {
+        expect(ok('commands.openSettings', true)).to.deep.equal({
+            rest: { method: 'POST', path: '/api/open-settings' },
+            mqtt: { entity: 'open_settings', payload: 'PRESS' },
+            image: undefined,
+            ackValue: true,
+        });
+        for (const value of [false, 1, 'true', null]) {
+            error('commands.openSettings', value);
+        }
+    });
+
     it('maps levels with integer range checks', () => {
         expect(ok('screen.brightness', 0)).to.deep.equal({
             rest: { method: 'POST', path: '/api/brightness', body: { value: 0 } },

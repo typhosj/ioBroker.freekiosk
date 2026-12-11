@@ -468,11 +468,13 @@ describe('device manager: cards', () => {
         host.states['hall.screen.screensaver'] = state(false);
         host.states['hall.screen.screensaverActive'] = state(true);
         host.states['hall.audio.volume'] = state(40);
+        host.states['hall.screen.autoBrightness'] = state(false);
         const [enabled, disabled] = await cards(dm);
         expect(enabled.controls?.map(c => c.id)).to.deep.equal([
             'screen',
             'screensaver',
             'brightness',
+            'autoBrightness',
             'volume',
             'separator',
             'reload',
@@ -502,13 +504,20 @@ describe('device manager: cards', () => {
             unit: '%',
         });
         expect(enabled.controls?.[3]).to.deep.include({
+            type: 'switch',
+            label: I18n.getTranslatedObject('Auto brightness'),
+            description: I18n.getTranslatedObject('autoBrightnessHelp'),
+            stateId: 'freekiosk.0.hall.screen.autoBrightness',
+            state: state(false),
+        });
+        expect(enabled.controls?.[4]).to.deep.include({
             type: 'slider',
             label: I18n.getTranslatedObject('Volume'),
             stateId: 'freekiosk.0.hall.audio.volume',
             state: state(40),
         });
-        expect(enabled.controls?.[4]).to.include({ type: 'divider' });
-        expect(enabled.controls?.[5]).to.deep.include({
+        expect(enabled.controls?.[5]).to.include({ type: 'divider' });
+        expect(enabled.controls?.[6]).to.deep.include({
             type: 'button',
             label: I18n.getTranslatedObject('Reload page'),
             description: I18n.getTranslatedObject('reloadHelp'),
@@ -524,8 +533,8 @@ describe('device manager: cards', () => {
         const broken = restView({ id: 'broken', device: undefined, problem: problem('problemHost') });
         const { dm } = setup([restView(), failed, broken]);
         const [notStarted, failedCard, brokenCard] = await cards(dm);
-        expect(notStarted.controls).to.have.length(6);
-        expect(failedCard.controls).to.have.length(6);
+        expect(notStarted.controls).to.have.length(7);
+        expect(failedCard.controls).to.have.length(7);
         expect(brokenCard.controls).to.deep.equal([]);
     });
 
@@ -570,6 +579,7 @@ describe('device manager: cards', () => {
             'screen',
             'screensaver',
             'brightness',
+            'autoBrightness',
             'volume',
             'separator',
             'reload',
@@ -654,6 +664,26 @@ describe('device manager: controls', () => {
             });
         }
         expect(host.calls.map(x => x.args[1])).to.deep.equal(['commands.wake', 'commands.wake', 'commands.wake']);
+    });
+
+    it('auto-brightness sends screen.autoBrightness and reads it back', async () => {
+        const { host, dm } = setup();
+        const c = await control(dm, 'autoBrightness');
+        expect(await c.handler?.('hall', 'autoBrightness', true, ctx)).to.deep.equal(state(true));
+        expect(host.calls).to.deep.equal([
+            { method: 'sendTabletCommand', args: ['hall', 'screen.autoBrightness', true] },
+        ]);
+        host.states['hall.screen.autoBrightness'] = state(false);
+        expect(await c.getStateHandler?.('hall', 'autoBrightness', ctx)).to.deep.equal(state(false));
+    });
+
+    it('auto-brightness reports a refused command as ErrorResponse', async () => {
+        const { host, dm } = setup();
+        host.commandReply = problem('problemOffline', 'screen.autoBrightness');
+        const c = await control(dm, 'autoBrightness');
+        expect(await c.handler?.('hall', 'autoBrightness', false, ctx)).to.deep.equal({
+            error: { code: 1, message: 'Tablet is offline; screen.autoBrightness not sent' },
+        });
     });
 
     it('a slider sends once after a drag, with the last value, and answers every move', async () => {

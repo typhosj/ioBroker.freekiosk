@@ -67,5 +67,7 @@
     "Screensaver on": "Bildschirmschoner an",
     "screensaverHelp": "An zeigt den Bildschirmschoner von FreeKiosk sofort und schaltet seinen automatischen Bildschirmschoner ein; Aus beendet nur einen gerade angezeigten Bildschirmschoner",
     "Brightness": "Helligkeit",
-    "Volume": "Lautstärke"
+    "Volume": "Lautstärke",
+    "Auto brightness": "Auto-Helligkeit",
+    "autoBrightnessHelp": "An: FreeKiosk stellt die Helligkeit nach dem Lichtsensor ein. Aus kehrt zur von Hand eingestellten Helligkeit zurück; auch der Helligkeitsregler schaltet sie aus"
 }

@@ -67,5 +67,7 @@
     "Screensaver on": "Screensaver on",
     "screensaverHelp": "On shows FreeKiosk's screensaver now and switches its automatic screensaver on; off only ends a screensaver that is showing",
     "Brightness": "Brightness",
-    "Volume": "Volume"
+    "Volume": "Volume",
+    "Auto brightness": "Auto brightness",
+    "autoBrightnessHelp": "On: FreeKiosk sets the brightness from the light sensor. Off returns to the brightness set by hand; moving the brightness slider also switches it off"
 }

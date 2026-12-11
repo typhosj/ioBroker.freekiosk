@@ -905,6 +905,7 @@ tests.integration(path.join(__dirname, '..'), {
                     'screen',
                     'screensaver',
                     'brightness',
+                    'autoBrightness',
                     'volume',
                     'separator',
                     'reload',
@@ -924,6 +925,14 @@ tests.integration(path.join(__dirname, '..'), {
                 reply = await dm(harness, 'dm:deviceControl', { deviceId: 'hall', controlId: 'brightness', state: 30 });
                 expect(reply.result.state).to.include({ val: 30, ack: true });
                 expect(rest.requests.filter(r => r.startsWith('POST /api/brightness'))).to.have.length(1);
+
+                reply = await dm(harness, 'dm:deviceControl', {
+                    deviceId: 'hall',
+                    controlId: 'autoBrightness',
+                    state: true,
+                });
+                expect(reply.result.state).to.include({ val: true, ack: true });
+                expect(rest.requests).to.include('POST /api/autoBrightness/enable');
 
                 reply = await dm(harness, 'dm:deviceControl', {
                     deviceId: 'hall',
@@ -1018,7 +1027,7 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(await get('freekiosk.0.info.connection')).to.equal(false);
                 const cards = Object.fromEntries((await loadDevices(harness)).map(c => [c.id, c]));
                 expect(cards.failing.status.warning.en).to.match(/^Start failed: /);
-                expect(cards.failing.controls).to.have.length(6);
+                expect(cards.failing.controls).to.have.length(7);
                 expect(cards.nulled.controls).to.deep.equal([]);
                 expect(cards.nulled.enabled).to.equal(true);
                 expect(cards.nulled.status).to.have.property('warning');

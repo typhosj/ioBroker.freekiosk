@@ -67,5 +67,7 @@
     "Screensaver on": "Salvapantallas activado",
     "screensaverHelp": "Activado muestra ahora el salvapantallas de FreeKiosk y activa su salvapantallas automático; desactivado solo termina un salvapantallas que se está mostrando",
     "Brightness": "Brillo",
-    "Volume": "Volumen"
+    "Volume": "Volumen",
+    "Auto brightness": "Brillo automático",
+    "autoBrightnessHelp": "Activado: FreeKiosk ajusta el brillo según el sensor de luz. Desactivado vuelve al brillo ajustado a mano; mover el control de brillo también lo desactiva"
 }

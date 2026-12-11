@@ -67,5 +67,7 @@
     "Screensaver on": "Économiseur d'écran activé",
     "screensaverHelp": "Activé affiche tout de suite l'économiseur d'écran de FreeKiosk et active son économiseur automatique ; désactivé termine seulement un économiseur affiché",
     "Brightness": "Luminosité",
-    "Volume": "Volume"
+    "Volume": "Volume",
+    "Auto brightness": "Luminosité automatique",
+    "autoBrightnessHelp": "Activé : FreeKiosk règle la luminosité d’après le capteur de lumière. Désactivé revient à la luminosité réglée à la main ; déplacer le curseur de luminosité la désactive aussi"
 }

@@ -78,17 +78,19 @@ Each tablet is a device object named after its object ID.
 |---|---|
 | `info` | `unreachable` (true while the tablet is offline), last update, transport, FreeKiosk version, model, manufacturer, Android version, IP, device owner and kiosk mode |
 | `battery` | level, charging, temperature |
-| `screen` | screen on/off, brightness, screensaver (active, and a switch that shows the last acknowledged command because FreeKiosk does not report the setting), auto-brightness (read only) |
+| `screen` | screen on/off, brightness, screensaver (active, and a switch that shows the last acknowledged command because FreeKiosk does not report the setting), auto-brightness switch |
 | `webview` | current URL (writable to navigate), loading, can go back, URL rotation |
 | `wifi` | SSID, signal strength (dBm and %) |
 | `sensors` | light, proximity; over MQTT also motion and motion always on |
 | `audio` | volume |
 | `system` | memory used, free storage |
 | `images` | paths of the latest screenshot and camera photos with their time; over MQTT also auto-capture switches and intervals |
-| `commands` | reload, wake, reboot, clear cache, lock, restart UI, audio stop and beep, screenshot, camera photos, URL rotation start and stop, text-to-speech, toast, launch app, execute JavaScript, audio play, mode |
+| `commands` | reload, wake, reboot, clear cache, lock, restart UI, open the settings PIN screen, audio stop and beep, screenshot, camera photos, URL rotation start and stop, text-to-speech, toast, launch app, execute JavaScript, audio play, mode |
 | `remote` | D-pad and navigation buttons, key, key combo and text input |
 
 * Buttons: write `true`.
+* `screen.autoBrightness` lets FreeKiosk set the brightness from the light sensor. Switching it off returns to the brightness set by hand, and writing `screen.brightness` switches it off as well. FreeKiosk ignores both when its brightness management is turned off.
+* `commands.openSettings` opens the PIN screen to FreeKiosk's settings; the PIN still has to be entered on the tablet.
 * `webview.url` takes an http(s) URL.
 * `commands.audioPlay` takes a URL or JSON such as `{"url":"http://...","loop":false,"volume":50}`.
 * `commands.mode` takes `{"mode":"webview","url":"http://..."}`, `{"mode":"external_app","package":"com.example.app"}` or `{"mode":"media_player"}`. A `url` must be http(s).
@@ -98,8 +100,9 @@ Each tablet is a device object named after its object ID.
 
 ## Known limits
 
-* Auto-brightness can be read but not switched yet.
-* FreeKiosk up to 2.1.0-beta.1 stops sending its status over MQTT after a reconnect to the broker ([RushB-fr/freekiosk#328](https://github.com/RushB-fr/freekiosk/issues/328)): the tablet stays online in ioBroker and still takes commands, but its states can stop updating. The fix is merged in FreeKiosk and ships with its next release. REST tablets are not affected.
+* Switching auto-brightness and opening the settings PIN screen need FreeKiosk 2.1.0 or newer. Over REST, older versions refuse both and the adapter logs a warning; over MQTT they ignore them, and `screen.autoBrightness` returns to the reported value with the next status.
+* FreeKiosk before 2.1.0 stops sending its status over MQTT after a reconnect to the broker ([RushB-fr/freekiosk#328](https://github.com/RushB-fr/freekiosk/issues/328)): the tablet stays online in ioBroker and still takes commands, but its states can stop updating. Update FreeKiosk to 2.1.0 or newer. REST tablets are not affected.
+* Over MQTT, FreeKiosk up to 2.1.0 ignores the commands restart UI, lock, key, key combination and text input ([RushB-fr/freekiosk#438](https://github.com/RushB-fr/freekiosk/pull/438)). The fix is merged in FreeKiosk and ships with its next release. REST tablets are not affected.
 * The adapter restores the names, roles and units of its states and channels on every start, so a name changed there in the object browser does not last. The name of the tablet itself (its device object) is yours and stays. Custom settings such as history stay.
 * One API key and one broker login are shared by all tablets.
 * No TLS for the broker.
@@ -117,6 +120,9 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
 -->
 ### **WORK IN PROGRESS**
 * (typhosj) (breaking) `info.online` is replaced by `info.unreachable` (role `indicator.maintenance.unreach`), so vis and iot recognize offline tablets (issue #10). The value is inverted: `true` means the tablet is offline. Adjust scripts and vis views that read `info.online`. The start deletes `info.online`; a state with custom settings such as history is kept until the custom settings are removed.
+* (typhosj) `screen.autoBrightness` is now a switch, also on the Device Manager card (FreeKiosk 2.1.0 or newer)
+* (typhosj) New button `commands.openSettings` opens the settings PIN screen on the tablet (FreeKiosk 2.1.0 or newer)
+* (typhosj) Known limits updated: the MQTT status after a reconnect is fixed in FreeKiosk 2.1.0; over MQTT, FreeKiosk up to 2.1.0 ignores restart UI, lock and the keyboard commands
 
 ### 0.2.0 (2026-12-06)
 * (typhosj) (breaking) Tablets are now added, edited and deleted in the Device Manager (tab "Tablets" and admin sidebar) instead of the table in the instance settings; changes apply at once without a restart (issue #5). The first start migrates the table to device objects. Requires admin 7.8.21 or newer. After a downgrade to 0.1.x, re-enter the tablets before saving the settings.

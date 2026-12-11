@@ -67,5 +67,7 @@
     "Screensaver on": "屏幕保护开启",
     "screensaverHelp": "开启会立即显示 FreeKiosk 的屏幕保护并开启其自动屏幕保护；关闭只会结束正在显示的屏幕保护",
     "Brightness": "亮度",
-    "Volume": "音量"
+    "Volume": "音量",
+    "Auto brightness": "自动亮度",
+    "autoBrightnessHelp": "开启：FreeKiosk 根据光线传感器调节亮度。关闭后恢复手动设置的亮度；拖动亮度滑块也会将其关闭"
 }

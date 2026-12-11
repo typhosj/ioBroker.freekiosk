@@ -67,5 +67,7 @@
     "Screensaver on": "Proteção de ecrã ligada",
     "screensaverHelp": "Ligado mostra já a proteção de ecrã do FreeKiosk e liga a sua proteção automática; desligado apenas termina uma proteção de ecrã que está a ser mostrada",
     "Brightness": "Brilho",
-    "Volume": "Volume"
+    "Volume": "Volume",
+    "Auto brightness": "Brilho automático",
+    "autoBrightnessHelp": "Ligado: o FreeKiosk ajusta o brilho pelo sensor de luz. Desligado volta ao brilho definido à mão; mover o controle de brilho também o desliga"
 }
