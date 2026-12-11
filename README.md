@@ -118,7 +118,7 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 0.3.0 (2026-12-11)
 * (typhosj) (breaking) `info.online` is replaced by `info.unreachable` (role `indicator.maintenance.unreach`), so vis and iot recognize offline tablets (issue #10). The value is inverted: `true` means the tablet is offline. Adjust scripts and vis views that read `info.online`. A tablet deletes its `info.online` when it starts; a state with custom settings such as history is kept until the custom settings are removed.
 * (typhosj) `screen.autoBrightness` is now a switch, also on the Device Manager card (FreeKiosk 2.1.0 or newer)
 * (typhosj) New button `commands.openSettings` opens the settings PIN screen on the tablet (FreeKiosk 2.1.0 or newer)
@@ -151,9 +151,9 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
 * (typhosj) The objects and images of a tablet whose row was deleted from the device table are deleted at the next start
 * (typhosj) REST: a tablet that answers 401 while no API key is set is logged as "requires an API key"; error messages keep the HTTP status even when the tablet's error answer is too large
 
-
 ### 0.0.1 (2026-11-03)
 * (typhosj) Initial release: REST and MQTT tablets, status, commands, screenshots, camera photos, motion detection
+
 
 Older changes: [CHANGELOG_OLD.md](CHANGELOG_OLD.md)
 
