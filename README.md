@@ -102,10 +102,10 @@ Each tablet is a device object named after its object ID.
 
 * Switching auto-brightness and opening the settings PIN screen need FreeKiosk 2.1.0 or newer. Over REST, older versions refuse both and the adapter logs a warning; over MQTT they ignore them, and `screen.autoBrightness` returns to the reported value with the next status.
 * FreeKiosk before 2.1.0 stops sending its status over MQTT after a reconnect to the broker ([RushB-fr/freekiosk#328](https://github.com/RushB-fr/freekiosk/issues/328)): the tablet stays online in ioBroker and still takes commands, but its states can stop updating. Update FreeKiosk to 2.1.0 or newer. REST tablets are not affected.
-* Over MQTT, FreeKiosk up to 2.1.0 ignores the commands restart UI, lock, key, key combination and text input ([RushB-fr/freekiosk#438](https://github.com/RushB-fr/freekiosk/pull/438)). The fix is merged in FreeKiosk and ships with its next release. REST tablets are not affected.
+* Over MQTT, FreeKiosk before 2.1.1 ignores the commands restart UI, lock, key, key combination and text input ([RushB-fr/freekiosk#438](https://github.com/RushB-fr/freekiosk/pull/438)). Update FreeKiosk to 2.1.1 or newer. REST tablets are not affected.
 * The adapter restores the names, roles and units of its states and channels on every start, so a name changed there in the object browser does not last. The name of the tablet itself (its device object) is yours and stays. Custom settings such as history stay.
 * One API key and one broker login are shared by all tablets.
-* No TLS for the broker.
+* No encryption: FreeKiosk's REST API speaks plain HTTP and the broker has no TLS, so the API key, the broker login and the commands cross the network unencrypted. Keep the tablets in a trusted network.
 * The adapter reads a tablet's configuration at start and when you use the Device Manager. If you change or delete a tablet's device object in the object tree or with a script, the change takes effect at the next start of the instance; until then the tablet keeps running with the old values while its card shows the stored ones.
 * The MQTT broker stays open after the last MQTT tablet was deleted or disabled and keeps its port until the instance is restarted.
 
@@ -119,10 +119,10 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
-* (typhosj) (breaking) `info.online` is replaced by `info.unreachable` (role `indicator.maintenance.unreach`), so vis and iot recognize offline tablets (issue #10). The value is inverted: `true` means the tablet is offline. Adjust scripts and vis views that read `info.online`. The start deletes `info.online`; a state with custom settings such as history is kept until the custom settings are removed.
+* (typhosj) (breaking) `info.online` is replaced by `info.unreachable` (role `indicator.maintenance.unreach`), so vis and iot recognize offline tablets (issue #10). The value is inverted: `true` means the tablet is offline. Adjust scripts and vis views that read `info.online`. A tablet deletes its `info.online` when it starts; a state with custom settings such as history is kept until the custom settings are removed.
 * (typhosj) `screen.autoBrightness` is now a switch, also on the Device Manager card (FreeKiosk 2.1.0 or newer)
 * (typhosj) New button `commands.openSettings` opens the settings PIN screen on the tablet (FreeKiosk 2.1.0 or newer)
-* (typhosj) Known limits updated: the MQTT status after a reconnect is fixed in FreeKiosk 2.1.0; over MQTT, FreeKiosk up to 2.1.0 ignores restart UI, lock and the keyboard commands
+* (typhosj) Known limits updated: the MQTT status after a reconnect is fixed in FreeKiosk 2.1.0; over MQTT, FreeKiosk before 2.1.1 ignores restart UI, lock and the keyboard commands; the REST API key and the broker login travel unencrypted
 
 ### 0.2.0 (2026-12-06)
 * (typhosj) (breaking) Tablets are now added, edited and deleted in the Device Manager (tab "Tablets" and admin sidebar) instead of the table in the instance settings; changes apply at once without a restart (issue #5). The first start migrates the table to device objects. Requires admin 7.8.21 or newer. After a downgrade to 0.1.x, re-enter the tablets before saving the settings.
