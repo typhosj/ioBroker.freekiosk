@@ -44,6 +44,7 @@ Only over MQTT: motion detection, always-on motion detection, periodic screensho
 Tablets are managed in the ioBroker Device Manager, which is the tab "Tablets" of the instance settings and also the Device Manager entry in the admin sidebar. Every tablet is a card with its name, transport, host or topic ID and status. Use "Add tablet" to create one (up to 50), and the buttons on a card to edit, enable or disable and delete it. The REST and MQTT tabs keep their Save button, and saving them restarts the adapter.
 
 * Changes on the cards apply at once and need no restart: an added or enabled tablet starts, a disabled or deleted one stops.
+* The controls of a card (screen, screensaver, brightness, volume, reload) work only while the tablet is reachable. Admin 8.3.30 and later disables them while the tablet is offline; enable, edit and delete stay available.
 * The tablet list needs a running instance. While the instance is stopped, the tab shows "instance is not active". The adapter runs fine without tablets and without a broker, so this only matters after a crash.
 * Delete removes the tablet's objects and stored images. If one of its states has custom settings such as history, the adapter deletes nothing and tells you which states block it (the first 10 and the number of further ones); remove the custom settings, then delete the tablet again. The same protection applies to the MQTT-only states that the adapter removes when a tablet is switched to REST.
 * A tablet whose stored settings are missing or invalid (for example an object kept after a failed deletion, or one created by a script) is shown with its error on the card. Edit and delete still work; it does not run.
@@ -122,6 +123,8 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
 -->
 ### **WORK IN PROGRESS**
 * (typhosj) On the "Health" page of admin 8.4.0 and later, the adapter lists every enabled tablet that does not work and why: invalid settings, a failed start, an MQTT broker that does not run, or a rejected REST API key. It also warns about online tablets with less than 10 % free storage
+* (typhosj) While a tablet is offline, the Device Manager disables the controls of its card (admin 8.3.30 and later)
+* (typhosj) Dependencies updated: @iobroker/dm-utils 3.3.0
 * (typhosj) REST: a tablet that answers 401 shows "API key rejected" or "API key required" on its Device Manager card
 
 ### 0.3.0 (2026-12-11)

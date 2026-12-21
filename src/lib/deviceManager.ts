@@ -231,7 +231,9 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
         // Only commands; read-only facts go to the details dialog, where they get a table layout. Not
         // bound to whether the tablet runs yet: dm-gui does not reload the cards when it starts, so a
         // card loaded during the instance start would keep its controls hidden. A command to a tablet
-        // that does not run answers why.
+        // that does not run answers why. Every control needs the tablet: dm-gui 10.2.0 and later disable
+        // them while info.unreachable is true and hide the control button when none is left; the actions
+        // stay usable offline.
         const controls: DeviceControl<string>[] = [];
         if (v.enabled && v.device) {
             controls.push(
@@ -303,7 +305,7 @@ export class FreekioskDeviceManager extends DeviceManagement<AdapterInstance & T
             enabled: v.enabled,
             hasDetails: true,
             actions,
-            controls,
+            controls: controls.map(c => ({ ...c, needsConnection: true })),
         };
     }
 

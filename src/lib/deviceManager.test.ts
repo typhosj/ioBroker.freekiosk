@@ -538,6 +538,19 @@ describe('device manager: cards', () => {
         expect(brokenCard.controls).to.deep.equal([]);
     });
 
+    it('disables every control while the tablet is offline, but no action', async () => {
+        const { dm } = setup([restView(), mqttView()]);
+        for (const card of await cards(dm)) {
+            expect(card.controls, card.id).to.have.length(7);
+            for (const c of card.controls ?? []) {
+                expect(c.needsConnection, `${card.id}.${c.id}`).to.equal(true);
+            }
+            for (const a of card.actions ?? []) {
+                expect(a.needsConnection, `${card.id}.${a.id}`).to.equal(undefined);
+            }
+        }
+    });
+
     it('binds status, model and manufacturer, and offers enable/disable, edit and delete', async () => {
         const { dm } = setup([{ ...restView(), enabled: false }]);
         const [card] = await cards(dm);
