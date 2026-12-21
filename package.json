@@ -23,7 +23,7 @@
     "url": "https://github.com/typhosj/ioBroker.freekiosk.git"
   },
   "engines": {
-    "node": ">= 22.12"
+    "node": ">= 22.19"
   },
   "dependencies": {
     "@iobroker/adapter-core": "^3.4.3",
