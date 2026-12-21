@@ -18,7 +18,7 @@ Each tablet talks to the adapter over either REST (the adapter polls the tablet)
 
 ## Requirements
 
-* FreeKiosk 2.0.0 or newer, 2.1.1 or newer recommended: older versions lose the MQTT status after a reconnect and ignore some MQTT commands, and switching auto-brightness and opening the settings need 2.1.0 (see Known limits). Tested with 2.0.0 and 2.1.0-beta.1
+* FreeKiosk 2.0.0 or newer, 2.1.1 or newer recommended: older versions lose the MQTT status after a reconnect and ignore some MQTT commands, and switching auto-brightness and opening the settings need 2.1.0 (see Known limits).
 * Node.js 22.12 or newer
 * ioBroker admin 7.8.21 or newer (the tablet list is the Device Manager of the admin adapter)
 
