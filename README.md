@@ -121,7 +121,7 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 1.0.1 (2026-12-21)
 * (typhosj) Requires Node.js 22.19 or newer: the MQTT broker library needs it since 1.0.0
 
 ### 1.0.0 (2026-12-21)
@@ -164,11 +164,6 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
 * (typhosj) REST: a host with an IPv6 zone (such as `%wlan0`) is rejected, because no URL can be built from it
 * (typhosj) The objects and images of a tablet whose row was deleted from the device table are deleted at the next start
 * (typhosj) REST: a tablet that answers 401 while no API key is set is logged as "requires an API key"; error messages keep the HTTP status even when the tablet's error answer is too large
-
-### 0.0.1 (2026-11-03)
-* (typhosj) Initial release: REST and MQTT tablets, status, commands, screenshots, camera photos, motion detection
-
-
 
 Older changes: [CHANGELOG_OLD.md](CHANGELOG_OLD.md)
 

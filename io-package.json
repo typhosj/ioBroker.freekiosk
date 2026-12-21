@@ -1,8 +1,21 @@
 {
     "common": {
         "name": "freekiosk",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "news": {
+            "1.0.1": {
+                "en": "Requires Node.js 22.19 or newer: the MQTT broker library needs it since 1.0.0",
+                "de": "Benötigt Node.js 22.19 oder neuer: Die Bibliothek des MQTT-Brokers verlangt das seit 1.0.0",
+                "ru": "Требуется Node.js 22.19 или новее: это нужно библиотеке MQTT-брокера начиная с версии 1.0.0",
+                "pt": "Requer Node.js 22.19 ou mais recente: a biblioteca do broker MQTT precisa dele desde a 1.0.0",
+                "nl": "Vereist Node.js 22.19 of nieuwer: de bibliotheek van de MQTT-broker heeft dit sinds 1.0.0 nodig",
+                "fr": "Nécessite Node.js 22.19 ou plus récent : la bibliothèque du broker MQTT l’exige depuis la 1.0.0",
+                "it": "Richiede Node.js 22.19 o successivo: la libreria del broker MQTT lo richiede dalla 1.0.0",
+                "es": "Requiere Node.js 22.19 o posterior: la biblioteca del broker MQTT lo necesita desde la 1.0.0",
+                "pl": "Wymaga Node.js 22.19 lub nowszego: biblioteka brokera MQTT potrzebuje go od wersji 1.0.0",
+                "uk": "Потрібен Node.js 22.19 або новіший: бібліотеці MQTT-брокера він потрібен починаючи з 1.0.0",
+                "zh-cn": "需要 Node.js 22.19 或更高版本：自 1.0.0 起 MQTT 代理库需要该版本"
+            },
             "1.0.0": {
                 "en": "First stable version, without breaking changes against 0.3.0\nThe Health page of admin 8.4.0 and later lists every tablet that does not work and why, and tablets with less than 10 % free storage\nA tablet that rejects the REST API key shows this on its Device Manager card\nWhile a tablet is offline, its Device Manager card disables the controls (admin 8.3.30 and later)\nFreeKiosk 2.1.1 or newer is recommended",
                 "de": "Erste stabile Version, ohne Breaking Changes gegenüber 0.3.0\nDie Health-Seite von admin 8.4.0 und neuer listet jedes Tablet, das nicht funktioniert, mit dem Grund, sowie Tablets mit weniger als 10 % freiem Speicher\nEin Tablet, das den REST-API-Schlüssel ablehnt, zeigt das auf seiner Karte im Gerätemanager\nSolange ein Tablet offline ist, sind die Bedienelemente seiner Karte im Gerätemanager gesperrt (admin 8.3.30 und neuer)\nFreeKiosk 2.1.1 oder neuer wird empfohlen",
