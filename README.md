@@ -121,7 +121,7 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 1.0.0 (2026-12-21)
 * (typhosj) First stable version, without breaking changes against 0.3.0
 * (typhosj) On the "Health" page of admin 8.4.0 and later, the adapter lists every enabled tablet that does not work and why: invalid settings, a failed start, an MQTT broker that does not run, or a rejected REST API key. It also warns about online tablets with less than 10 % free storage
 * (typhosj) While a tablet is offline, the Device Manager disables the controls of its card (admin 8.3.30 and later)
@@ -164,6 +164,7 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
 
 ### 0.0.1 (2026-11-03)
 * (typhosj) Initial release: REST and MQTT tablets, status, commands, screenshots, camera photos, motion detection
+
 
 
 Older changes: [CHANGELOG_OLD.md](CHANGELOG_OLD.md)
