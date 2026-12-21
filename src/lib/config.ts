@@ -120,6 +120,9 @@ export const PROBLEM_KEYS = [
     'problemCommandFailed',
     'problemNoValue',
     'problemFailed',
+    'problemApiKeyMissing',
+    'problemApiKeyRejected',
+    'problemStorageLow',
 ] as const;
 export type ProblemKey = (typeof PROBLEM_KEYS)[number];
 

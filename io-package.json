@@ -103,7 +103,8 @@
         "connectionType": "local",
         "dataSource": "poll",
         "supportedMessages": {
-            "deviceManager": true
+            "deviceManager": true,
+            "health": true
         },
         "adminUI": {
             "config": "json"

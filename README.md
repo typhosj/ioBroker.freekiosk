@@ -47,6 +47,8 @@ Tablets are managed in the ioBroker Device Manager, which is the tab "Tablets" o
 * The tablet list needs a running instance. While the instance is stopped, the tab shows "instance is not active". The adapter runs fine without tablets and without a broker, so this only matters after a crash.
 * Delete removes the tablet's objects and stored images. If one of its states has custom settings such as history, the adapter deletes nothing and tells you which states block it (the first 10 and the number of further ones); remove the custom settings, then delete the tablet again. The same protection applies to the MQTT-only states that the adapter removes when a tablet is switched to REST.
 * A tablet whose stored settings are missing or invalid (for example an object kept after a failed deletion, or one created by a script) is shown with its error on the card. Edit and delete still work; it does not run.
+* A REST tablet that answers 401 (API key missing or wrong) stops polling and shows this on its card. Correcting the key on the REST tab restarts the instance; after correcting it in FreeKiosk instead, disable and enable the tablet.
+* The page "Health" of admin 8.4.0 and later lists every enabled tablet that does not work, with the same reason as its card: invalid settings, a failed start, an MQTT broker that does not run, or a rejected API key. It also warns about every online tablet with less than 10 % free storage, from the last status. A tablet that is only offline is not listed there; admin reports offline devices itself.
 
 The fields of a tablet:
 
@@ -118,6 +120,10 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+* (typhosj) On the "Health" page of admin 8.4.0 and later, the adapter lists every enabled tablet that does not work and why: invalid settings, a failed start, an MQTT broker that does not run, or a rejected REST API key. It also warns about online tablets with less than 10 % free storage
+* (typhosj) REST: a tablet that answers 401 shows "API key rejected" or "API key required" on its Device Manager card
+
 ### 0.3.0 (2026-12-11)
 * (typhosj) (breaking) `info.online` is replaced by `info.unreachable` (role `indicator.maintenance.unreach`), so vis and iot recognize offline tablets (issue #10). The value is inverted: `true` means the tablet is offline. Adjust scripts and vis views that read `info.online`. A tablet deletes its `info.online` when it starts; a state with custom settings such as history is kept until the custom settings are removed.
 * (typhosj) `screen.autoBrightness` is now a switch, also on the Device Manager card (FreeKiosk 2.1.0 or newer)

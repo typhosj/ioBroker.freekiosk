@@ -64,7 +64,7 @@ export interface TabletHost {
  *
  * @param key message key
  */
-function ui(key: string): ioBroker.Translated {
+export function ui(key: string): ioBroker.Translated {
     return I18n.getTranslatedObject(key);
 }
 

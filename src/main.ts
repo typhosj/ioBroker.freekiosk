@@ -25,6 +25,7 @@ import {
 } from './lib/config';
 import { isObject } from './lib/guards';
 import { FreekioskDeviceManager, type TabletHost, type TabletView } from './lib/deviceManager';
+import { healthFindings, readStorage, type Storage } from './lib/health';
 import { CHANNELS, REPLACED_STATES, hasCustom, mqttOnlyIds, statesFor, type StateDef } from './lib/objects';
 import { Poller } from './lib/poller';
 import { fetchImage, fetchStatus, HttpError, sendRest, type RestTarget } from './lib/rest';
@@ -46,6 +47,8 @@ interface Tablet {
     submitImage: Partial<Record<ImageKind, (data: Buffer) => void>>;
     /** REST: one download per image kind in flight, one more requested download waiting */
     requestImage: Partial<Record<ImageKind, () => void>>;
+    /** Storage from the last status that had a valid one, for admin's page "Health" */
+    storage?: Storage;
 }
 
 /** States listed in a refused delete */
@@ -110,7 +113,7 @@ class Freekiosk extends utils.Adapter implements TabletHost {
     private readonly byTopic = new Map<string, Tablet>();
     /** Enabled tablets, running or not; info.connection counts them */
     private enabledIds = new Set<string>();
-    /** Enabled tablets that cannot run: refused or failed start */
+    /** Enabled tablets that cannot run: refused or failed start, or REST polling stopped by a 401 */
     private readonly problems = new Map<string, Problem>();
     private broker?: Broker;
     private deviceManager?: FreekioskDeviceManager;
@@ -137,6 +140,25 @@ class Freekiosk extends utils.Adapter implements TabletHost {
         this.on('unload', callback => {
             void this.onUnload(callback);
         });
+        this.on('message', obj => {
+            this.onMessage(obj).catch(err => this.log.warn(`Message ${obj.command}: ${describeError(err)}`));
+        });
+    }
+
+    /**
+     * Answers `getHealth` of admin (page "Health") with the problems the device manager cards show
+     * and low storage of online tablets.
+     * Other messages are left to the device manager.
+     *
+     * @param obj the message
+     */
+    private async onMessage(obj: ioBroker.Message): Promise<void> {
+        if (obj?.command !== 'getHealth' || !obj.callback) {
+            return;
+        }
+        const status = new Map([...this.tablets].map(([id, t]) => [id, { online: t.online, storage: t.storage }]));
+        const findings = healthFindings(await this.listTablets(), status);
+        this.sendTo(obj.from, obj.command, { findings }, obj.callback);
     }
 
     private async onReady(): Promise<void> {
@@ -467,10 +489,10 @@ class Freekiosk extends utils.Adapter implements TabletHost {
                 return;
             }
             if (err instanceof HttpError && err.status === 401) {
-                const reason = this.settings.restApiKey ? 'rejected the API key' : 'requires an API key';
-                this.log.error(
-                    `${name} (${host}) ${reason}; polling stops until the tablet is edited or re-enabled in the device manager or the instance restarts`,
-                );
+                // Kept until stopTablet: the card and admin's page "Health" show it.
+                const refused = problem(this.settings.restApiKey ? 'problemApiKeyRejected' : 'problemApiKeyMissing');
+                this.problems.set(device.id, refused);
+                this.log.error(`${name} (${host}): ${english(refused)}`);
                 tablet.poller?.stop();
             } else if (!tablet.failLogged) {
                 this.log.warn(
@@ -589,6 +611,7 @@ class Freekiosk extends utils.Adapter implements TabletHost {
             return;
         }
         const { values, skipped } = mapStatus(raw, tablet.config.transport);
+        tablet.storage = readStorage(raw) ?? tablet.storage;
         if (skipped.length) {
             this.log.debug(`${tablet.config.name}: skipped status fields ${skipped.join(', ')}`);
         }
