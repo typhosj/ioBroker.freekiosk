@@ -18,7 +18,7 @@ Each tablet talks to the adapter over either REST (the adapter polls the tablet)
 
 ## Requirements
 
-* FreeKiosk 2.0.0 or newer (tested with 2.0.0 and 2.1.0-beta.1)
+* FreeKiosk 2.0.0 or newer, 2.1.1 or newer recommended: older versions lose the MQTT status after a reconnect and ignore some MQTT commands, and switching auto-brightness and opening the settings need 2.1.0 (see Known limits). Tested with 2.0.0 and 2.1.0-beta.1
 * Node.js 22.12 or newer
 * ioBroker admin 7.8.21 or newer (the tablet list is the Device Manager of the admin adapter)
 
@@ -122,8 +122,10 @@ The adapter icon is derived from the FreeKiosk logo of [RushB-fr/freekiosk](http
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+* (typhosj) First stable version, without breaking changes against 0.3.0
 * (typhosj) On the "Health" page of admin 8.4.0 and later, the adapter lists every enabled tablet that does not work and why: invalid settings, a failed start, an MQTT broker that does not run, or a rejected REST API key. It also warns about online tablets with less than 10 % free storage
 * (typhosj) While a tablet is offline, the Device Manager disables the controls of its card (admin 8.3.30 and later)
+* (typhosj) Requirements: FreeKiosk 2.1.1 or newer is recommended
 * (typhosj) Dependencies updated: @iobroker/dm-utils 3.3.0
 * (typhosj) REST: a tablet that answers 401 shows "API key rejected" or "API key required" on its Device Manager card
 
